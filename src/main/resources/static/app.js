@@ -166,6 +166,12 @@
     S.convs = convs; S.reported = {}; m.convs.forEach(function (c) { S.reported[c.id] = c.lastReadSeq; });
     renderList();
     send({ type: 'users' });
+    // 重连后补齐所有已加载会话在断线期间错过的消息(当前会话在下方单独处理)
+    syncing = {};
+    Object.keys(S.convs).forEach(function (k) {
+      var cid = S.convs[k].id, l = S.msgs[cid];
+      if (cid !== S.cur && S.loaded[cid] && l && l.length && lastSeq(l) < S.convs[k].maxSeq) { syncFrom(cid, lastSeq(l)); }
+    });
     // 刷新后回到刷新前打开的会话
     if (!S.cur) {
       var saved = parseInt(sessionStorage.getItem('curConv'), 10);
@@ -183,6 +189,12 @@
   function lastSeq(list) {
     for (var i = list.length - 1; i >= 0; i--) { if (list[i].seq) { return list[i].seq; } }
     return 0;
+  }
+  // 按序号补发某会话 afterSeq 之后的消息;同一会话同时只发一个请求
+  var syncing = {};
+  function syncFrom(convId, afterSeq) {
+    if (syncing[convId]) { return; }
+    if (send({ type: 'sync', convId: convId, afterSeq: afterSeq })) { syncing[convId] = true; }
   }
   function upsertConv(c) {
     var old = S.convs[c.id];
@@ -213,6 +225,9 @@
   function onMsg(m) {
     var c = S.convs[m.convId];
     if (!c) { return; }
+    // 序号出现空洞(例如漏推)时先补齐,再追加
+    var prev = S.loaded[m.convId] && S.msgs[m.convId] ? lastSeq(S.msgs[m.convId]) : 0;
+    if (prev && m.seq > prev + 1) { syncFrom(m.convId, prev); }
     merge(m.convId, [m]);
     c.maxSeq = Math.max(c.maxSeq, m.seq);
     c.last = m; c.lastMsgAt = m.createdAt;
@@ -273,7 +288,7 @@
     S.loaded[m.convId] = true;
     if (isSync && m.hasMore && m.msgs.length) {
       send({ type: 'sync', convId: m.convId, afterSeq: m.msgs[m.msgs.length - 1].seq });
-    }
+    } else if (isSync) { delete syncing[m.convId]; }
     if (S.cur !== m.convId) { return; }
     renderMsgs(first || isSync, { anchor: pre });
     tryJump();
