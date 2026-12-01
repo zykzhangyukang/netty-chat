@@ -297,8 +297,8 @@
     renderList(); updateTitle();
     // 重连后补齐所有已加载会话在断线期间错过的消息(当前会话在下方单独处理)
     Object.keys(S.convs).forEach(function (k) {
-      var cid = S.convs[k].id, l = S.msgs[cid];
-      if (cid !== S.cur && S.loaded[cid] && l && l.length) {
+      var cid = S.convs[k].id;
+      if (cid !== S.cur && S.loaded[cid]) {
         var cursor = syncCursor(cid);
         if (cursor < S.convs[k].maxSeq) { syncFrom(cid, cursor); }
       }
@@ -792,13 +792,11 @@
   $('search').addEventListener('input', function () {
     S.rawQ = this.value.trim();
     S.q = S.rawQ.toLowerCase();
-    S.sr.request = null;
+    S.sr = { kw: '', msgs: [], hasMore: false, loading: false, more: false };
     clearTimeout(searchTimer);
     if (S.rawQ && S.tab === 'convs') {
       S.sr.loading = true;
       searchTimer = setTimeout(function () { runSearch(false); }, 300);
-    } else {
-      S.sr = { kw: '', msgs: [], hasMore: false, loading: false, more: false };
     }
     renderList();
   });
