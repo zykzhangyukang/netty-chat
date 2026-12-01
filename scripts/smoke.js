@@ -35,6 +35,9 @@ function client(token) {
   assert(conv, 'open single conv');
   ca.send({ type: 'send', convId: conv, clientMsgId: 'c1', msgType: 1, payload: { text: 'hello' } });
   const ack = await ca.wait(m => m.type === 'ack'); assert(ack.seq === 1, 'ack seq=1');
+  ca.send({ type: 'history', convId: conv, beforeSeq: 1 });
+  const page = await ca.wait(m => m.type === 'history' && m.convId === conv);
+  assert(page.beforeSeq === 1, 'history response includes requested page cursor');
   const recv = await cb.wait(m => m.type === 'msg' && m.msg.clientMsgId === 'c1');
   assert(recv.msg.payload.text === 'hello', 'bob receives text');
   ca.send({ type: 'send', convId: conv, clientMsgId: 'c1', msgType: 1, payload: { text: 'hello' } });
@@ -62,8 +65,13 @@ function client(token) {
   const ca2 = await client(ta); const init2 = await ca2.wait(m => m.type === 'init');
   const gc = init2.convs.find(c => c.id === g.convId); assert(gc && gc.lastAtSeq === gm.msg.seq && gc.unread >= 1, 'mention tracked, unread counted');
   // ---- search ----
-  const sr = async (c, kw, extra) => { c.got.length = 0; c.send(Object.assign({ type: 'search', keyword: kw }, extra));
-    return c.wait(m => m.type === 'search'); };
+  let searchId = 0;
+  const sr = async (c, kw, extra) => { c.got.length = 0;
+    const requestId = ++searchId;
+    c.send(Object.assign({ type: 'search', keyword: kw, requestId }, extra));
+    const result = await c.wait(m => m.type === 'search');
+    assert(result.requestId === requestId, 'search response identifies request');
+    return result; };
   cb.send({ type: 'send', convId: g.convId, clientMsgId: 's1', msgType: 1, payload: { text: '今天开会讨论项目进度' + tag } });
   cb.send({ type: 'send', convId: g.convId, clientMsgId: 's2', msgType: 1, payload: { text: '100% done_ok' } });
   await ca.wait(m => m.type === 'msg' && m.msg.clientMsgId === 's2');
@@ -145,5 +153,9 @@ function client(token) {
   const limitedHistory = await freshClient.wait(m => m.type === 'error' && m.ref === 'history');
   assert(limitedHistory.code === 'rate_limited' && limitedHistory.convId === conv && limitedHistory.beforeSeq === 2,
     'rate-limited history identifies the conversation and page cursor for retry');
+  freshClient.send({ type: 'search', keyword: 'hello', requestId: 713 });
+  const limitedSearch = await freshClient.wait(m => m.type === 'error' && m.ref === 'search');
+  assert(limitedSearch.code === 'rate_limited' && limitedSearch.requestId === 713,
+    'rate-limited search identifies its request');
   console.log('ALL PASSED'); process.exit(0);
 })().catch(e => { console.error('ERROR', e); process.exit(1); });

@@ -75,6 +75,7 @@
     S.ready = false;
     if (S.ws) { S.ws.close(); }
     clearInterval(S.pingTimer);
+    clearTimeout(searchTimer);
     clearReadTimers();
     Object.keys(S.pending).forEach(function (key) { clearTimeout(S.pending[key].timer); });
     clearSyncing();
@@ -87,6 +88,8 @@
     preInitEvents = [];
     document.title = 'Netty Chat';
     S.card = null; S.q = ''; S.rawQ = ''; $('search').value = '';
+    S.sr = { kw: '', msgs: [], hasMore: false, loading: false, more: false };
+    S.jump = null;
     $('app').classList.remove('in-chat'); $('app').classList.remove('in-card');
     $('composer').classList.add('hidden');
     show('login');
@@ -155,6 +158,7 @@
       case 'history': onHistory(m, false); break;
       case 'sync': onHistory(m, true); break;
       case 'conv':
+        if (m.preInit && S.convs[m.conv.id] && m.conv.maxSeq <= S.convs[m.conv.id].maxSeq) { break; }
         upsertConv(m.conv);
         if (m.reads) { replaceReads(m.conv.id, m.reads); }
         renderList(); onConvChanged(m.conv.id);
@@ -194,9 +198,13 @@
     }
     if (m.code === 'rate_limited' && m.convId && m.ref === 'history' && S.cur === m.convId) {
       var beforeSeq = Number(m.beforeSeq) || 0;
-      if (!historyRetries[m.convId]) {
-        historyRetries[m.convId] = setTimeout(function () {
-          delete historyRetries[m.convId];
+      if (S.jump && S.jump.convId === m.convId && S.jump.asked === beforeSeq) {
+        S.jump.asked = 0;
+      }
+      var retryKey = m.convId + ':' + beforeSeq;
+      if (!historyRetries[retryKey]) {
+        historyRetries[retryKey] = setTimeout(function () {
+          delete historyRetries[retryKey];
           var list = S.msgs[m.convId] || [];
           var first = list.filter(function (item) { return item.seq; })[0];
           if (S.cur === m.convId && (beforeSeq === 0
@@ -206,6 +214,11 @@
         }, 5500 + Math.random() * 1000);
       }
       return;
+    }
+    if (m.ref === 'search' && S.sr.request && m.requestId === S.sr.request.id) {
+      S.sr.loading = false;
+      S.sr.request = null;
+      renderList();
     }
     if (m.ref === 'sync' && m.convId) {
       var state = syncing[m.convId];
@@ -268,7 +281,10 @@
     });
     var queued = preInitEvents;
     preInitEvents = [];
-    queued.forEach(handle);
+    queued.forEach(function (event) {
+      if (event.type === 'conv') { event.preInit = true; }
+      handle(event);
+    });
     if (S.jump) { S.jump.asked = 0; }
     renderList(); updateTitle();
     // 重连后补齐所有已加载会话在断线期间错过的消息(当前会话在下方单独处理)
@@ -282,7 +298,12 @@
     // 刷新后回到刷新前打开的会话
     if (!S.cur) {
       var saved = parseInt(sessionStorage.getItem('curConv'), 10);
-      if (saved && S.convs[saved]) { openConv(saved); resendPending(); return; }
+      if (saved && S.convs[saved]) {
+        openConv(saved);
+        resumeSearch();
+        resendPending();
+        return;
+      }
       if (saved) { sessionStorage.removeItem('curConv'); }
     }
     if (S.cur && S.convs[S.cur]) {
@@ -292,6 +313,8 @@
       else { send({ type: 'history', convId: S.cur, beforeSeq: 0 }); }
       markRead(S.cur);
     }
+    resumeSearch();
+    if (S.jump) { tryJump(); }
     resendPending();
   }
   // ACK 不是消息确认;只从已收到的连续消息末尾补发,避免断线时跳过缺口。
@@ -426,8 +449,9 @@
     S.readMembers[convId] = members;
   }
   function onHistory(m, isSync) {
-    if (!isSync && historyRetries[m.convId]) {
-      clearTimeout(historyRetries[m.convId]); delete historyRetries[m.convId];
+    var retryKey = m.convId + ':' + (Number(m.beforeSeq) || 0);
+    if (!isSync && historyRetries[retryKey]) {
+      clearTimeout(historyRetries[retryKey]); delete historyRetries[retryKey];
     }
     var members = S.readMembers[m.convId], reads = m.reads;
     if (members) {
@@ -446,8 +470,19 @@
     if (S.cur === m.convId && pc && vs.convId === m.convId && vs.top) { pre = captureAnchor(pc, S.msgs[m.convId] || []); }
     var atBottom = S.cur === m.convId && (vs.convId !== m.convId
       || box.scrollHeight - box.scrollTop - box.clientHeight < 80);
+    var oldList = S.msgs[m.convId] || [];
+    var oldFirst = oldList.filter(function (item) { return item.seq; })[0];
     merge(m.convId, m.msgs);
-    if (!isSync) { S.hasMore[m.convId] = m.hasMore; }
+    if (!isSync) {
+      var newList = S.msgs[m.convId] || [];
+      var newFirst = newList.filter(function (item) { return item.seq; })[0];
+      var pageFirst = m.msgs.filter(function (item) { return item.seq; })[0];
+      if ((pageFirst && newFirst && pageFirst.seq === newFirst.seq)
+          || (!pageFirst && (Number(m.beforeSeq) || 0) > 0 && oldFirst
+              && oldFirst.seq === Number(m.beforeSeq))) {
+        S.hasMore[m.convId] = m.hasMore;
+      }
+    }
     S.loaded[m.convId] = true;
     if (isSync && m.hasMore && m.msgs.length) {
       if (syncing[m.convId]) { clearTimeout(syncing[m.convId].timer); }
@@ -605,6 +640,13 @@
   S.sr = { kw: '', msgs: [], hasMore: false, loading: false, more: false };
   S.jump = null;
   var searchTimer = null;
+  var searchId = 0;
+  function resumeSearch() {
+    if (S.tab === 'convs' && S.rawQ && (S.sr.loading || S.sr.kw !== S.rawQ)) {
+      clearTimeout(searchTimer);
+      runSearch(!!S.sr.more);
+    }
+  }
   function hitList() {
     return S.q && S.sr.kw === S.rawQ ? S.sr.msgs.filter(function (m) { return S.convs[m.convId]; }) : [];
   }
@@ -613,13 +655,17 @@
     if (!kw) { S.sr = { kw: '', msgs: [], hasMore: false, loading: false, more: false }; return; }
     var last = S.sr.msgs[S.sr.msgs.length - 1];
     S.sr.more = !!more;
-    S.sr.loading = true;
-    send({ type: 'search', keyword: kw, convId: 0, beforeId: more && last ? last.id : 0 });
+    var id = ++searchId;
+    S.sr.request = { id: id, keyword: kw };
+    S.sr.loading = send({ type: 'search', keyword: kw, convId: 0,
+      beforeId: more && last ? last.id : 0, requestId: id });
+    if (!S.sr.loading) { S.sr.request = null; renderList(); }
   }
   function onSearch(m) {
-    if (m.keyword !== S.rawQ) { return; }
+    if (m.keyword !== S.rawQ || !S.sr.request || m.requestId !== S.sr.request.id) { return; }
     S.sr.msgs = S.sr.more ? S.sr.msgs.concat(m.msgs) : m.msgs;
     S.sr.kw = m.keyword; S.sr.hasMore = m.hasMore; S.sr.loading = false; S.sr.more = false;
+    S.sr.request = null;
     renderList();
   }
   // 取关键字附近的片段,并高亮命中部分
@@ -684,7 +730,7 @@
         if (send({ type: 'history', convId: j.convId, beforeSeq: first })) {
           j.asked = first;
         }
-      } else { S.jump = null; }
+      } else if (!S.hasMore[j.convId] || !first) { S.jump = null; }
       return;
     }
     S.jump = null;
@@ -725,6 +771,7 @@
   $('search').addEventListener('input', function () {
     S.rawQ = this.value.trim();
     S.q = S.rawQ.toLowerCase();
+    S.sr.request = null;
     clearTimeout(searchTimer);
     if (S.rawQ && S.tab === 'convs') {
       S.sr.loading = true;
@@ -1741,7 +1788,9 @@
     delete S.reported[id];
     cancelReadTimer(id);
     if (readRetries[id]) { clearTimeout(readRetries[id]); delete readRetries[id]; }
-    if (historyRetries[id]) { clearTimeout(historyRetries[id]); delete historyRetries[id]; }
+    Object.keys(historyRetries).forEach(function (key) {
+      if (key.indexOf(id + ':') === 0) { clearTimeout(historyRetries[key]); delete historyRetries[key]; }
+    });
     if (syncing[id]) { clearTimeout(syncing[id].timer); delete syncing[id]; }
     if (sessionStorage.getItem('curConv') === String(id)) { sessionStorage.removeItem('curConv'); }
     if (S.cur === id) {

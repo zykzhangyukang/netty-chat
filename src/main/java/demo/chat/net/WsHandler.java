@@ -125,6 +125,7 @@ final class WsHandler extends SimpleChannelInboundHandler<TextWebSocketFrame> {
             copy(req, err, "clientMsgId");
             copy(req, err, "seq");
             copy(req, err, "beforeSeq");
+            copy(req, err, "requestId");
             reply(ctx, err);
             return;
         }
@@ -145,12 +146,14 @@ final class WsHandler extends SimpleChannelInboundHandler<TextWebSocketFrame> {
             JsonObject err = error(type, e.getMessage());
             copy(req, err, "clientMsgId");
             copy(req, err, "convId");
+            copy(req, err, "requestId");
             reply(ctx, err);
         } catch (Exception e) {
             LOG.error("ws failed: user={} type={} conv={}", user.id, type, str(req, "convId"), e);
             JsonObject err = error(type, "服务器繁忙,请稍后重试");
             copy(req, err, "convId");
             copy(req, err, "clientMsgId");
+            copy(req, err, "requestId");
             reply(ctx, err);
         }
     }
@@ -294,6 +297,9 @@ final class WsHandler extends SimpleChannelInboundHandler<TextWebSocketFrame> {
             arr.add(Json.msg(m));
         }
         o.add("msgs", arr);
+        if (!sync) {
+            o.addProperty("beforeSeq", lng(req, "beforeSeq"));
+        }
         JsonObject reads = new JsonObject();
         for (ReadState rs : h.reads) {
             reads.addProperty(String.valueOf(rs.userId), rs.lastReadSeq);
@@ -314,6 +320,7 @@ final class WsHandler extends SimpleChannelInboundHandler<TextWebSocketFrame> {
         JsonObject o = Json.obj("search");
         o.addProperty("keyword", kw);
         o.addProperty("convId", convId);
+        copy(req, o, "requestId");
         JsonArray arr = new JsonArray();
         for (Msg m : r.msgs) {
             JsonObject j = Json.msg(m);
