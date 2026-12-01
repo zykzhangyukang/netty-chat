@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <link rel="icon" href="data:,">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Netty Chat</title>
+  <link rel="stylesheet" href="/app.css">
+</head>
+<body>
+  <section id="login" class="login hidden">
+    <form id="loginForm" class="login-card" autocomplete="on">
+      <div class="logo">
+        <svg viewBox="0 0 48 48" width="56" height="56"><path fill="#07c160" d="M18 6C9.700 6 3 11.600 3 18.500c0 3.900 2.100 7.300 5.400 9.600L7 33l5.600-2.800c1.700.5 3.500.7 5.400.7.500 0 .900 0 1.300-.1-.2-.9-.3-1.700-.3-2.600C19 21.900 25.400 16.500 33.300 16.500c.5 0 1 0 1.500.1C33.500 10.400 26.500 6 18 6z"/><path fill="#07c160" d="M45 28.200c0-5.200-5.100-9.400-11.400-9.400s-11.400 4.200-11.400 9.400 5.100 9.400 11.400 9.400c1.400 0 2.800-.2 4-.6l4.300 2.100-1.100-3.800c2.800-1.700 4.200-4.200 4.200-7.100z"/></svg>
+      </div>
+      <h1>Netty Chat</h1>
+      <p class="sub">首次登录会自动注册账号</p>
+      <input id="username" name="username" maxlength="20" placeholder="用户名" required autofocus>
+      <input id="password" name="password" type="password" maxlength="64" placeholder="密码" required>
+      <div id="loginError" class="error"></div>
+      <button type="submit" class="primary wide">登录</button>
+    </form>
+  </section>
+
+  <section id="app" class="app hidden">
+    <nav class="rail">
+      <div class="avatar" id="meAvatar" title="我"></div>
+      <button class="tab active" data-tab="convs" title="聊天">
+        <svg viewBox="0 0 24 24" width="26" height="26"><path d="M12 3C6.900 3 3 6.400 3 10.600c0 2.300 1.200 4.400 3.200 5.800L5.500 20l3.600-1.900c.9.200 1.900.4 2.900.4 5.100 0 9-3.400 9-7.900S17.100 3 12 3z" fill="none" stroke="currentColor" stroke-width="1.600" stroke-linejoin="round"/></svg>
+        <span id="railBadge" class="rail-badge hidden"></span>
+      </button>
+      <button class="tab" data-tab="users" title="通讯录">
+        <svg viewBox="0 0 24 24" width="26" height="26"><circle cx="12" cy="8" r="3.600" fill="none" stroke="currentColor" stroke-width="1.600"/><path d="M4.500 20c0-4 3.400-6.200 7.500-6.200s7.500 2.200 7.500 6.200z" fill="none" stroke="currentColor" stroke-width="1.600" stroke-linejoin="round"/></svg>
+      </button>
+      <div class="grow"></div>
+      <button id="logoutBtn" class="rail-btn" title="退出登录">
+        <svg viewBox="0 0 24 24" width="22" height="22"><path d="M9 4H5v16h4M15 8l4 4-4 4M19 12H9" fill="none" stroke="currentColor" stroke-width="1.600" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </button>
+    </nav>
+
+    <aside class="side">
+      <header class="side-head">
+        <label class="search">
+          <svg viewBox="0 0 24 24" width="14" height="14"><circle cx="10.500" cy="10.500" r="6" fill="none" stroke="currentColor" stroke-width="2"/><path d="M15 15l5 5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+          <input id="search" placeholder="搜索" autocomplete="off">
+        </label>
+        <button id="newGroupBtn" class="plus" title="发起群聊">+</button>
+      </header>
+      <div id="connState" class="state">连接中</div>
+      <ul id="list" class="list"></ul>
+    </aside>
+
+    <main class="main">
+      <div id="empty" class="empty">
+        <svg viewBox="0 0 48 48" width="96" height="96"><path fill="#d9d9d9" d="M18 6C9.700 6 3 11.600 3 18.500c0 3.900 2.100 7.300 5.400 9.600L7 33l5.600-2.800c1.700.5 3.500.7 5.400.7.500 0 .900 0 1.300-.1-.2-.9-.3-1.700-.3-2.600C19 21.900 25.400 16.500 33.300 16.500c.5 0 1 0 1.500.1C33.500 10.400 26.500 6 18 6z"/><path fill="#d9d9d9" d="M45 28.200c0-5.200-5.100-9.400-11.400-9.400s-11.400 4.200-11.400 9.400 5.100 9.400 11.400 9.400c1.400 0 2.800-.2 4-.6l4.300 2.100-1.100-3.800c2.800-1.700 4.200-4.200 4.200-7.100z"/></svg>
+      </div>
+
+      <div id="card" class="card-pane">
+        <button class="back" id="cardBack" title="返回">&lsaquo;</button>
+        <div class="card-box">
+          <div class="card-top">
+            <div class="card-info"><b id="cardName"></b><span id="cardState"></span></div>
+            <div class="avatar big" id="cardAvatar"></div>
+          </div>
+          <button id="cardBtn" class="primary wide">发消息</button>
+        </div>
+      </div>
+
+      <div id="chat" class="chat">
+        <header class="chat-head">
+          <button id="backBtn" class="back" title="返回">&lsaquo;</button>
+          <h2 id="chatTitle"></h2>
+          <span id="chatSub" class="sub"></span>
+          <button id="infoBtn" class="info-btn hidden" title="群聊信息">&middot;&middot;&middot;</button>
+        </header>
+        <div id="msgs" class="msgs"></div>
+        <aside id="groupPanel" class="group-panel hidden"></aside>
+        <footer id="composer" class="composer hidden">
+          <div id="selBar" class="sel-bar"><span id="selCount"></span><button id="selFwd" class="primary">逐条转发</button><button id="selMerge" class="primary">合并转发</button><button id="selCancel" class="plain">取消</button></div>
+          <div id="replyBar" class="reply-bar hidden"></div>
+          <div id="emojiPanel" class="emoji-panel hidden"></div>
+          <ul id="atPanel" class="at-panel hidden"></ul>
+          <div class="tools">
+            <button id="emojiBtn" class="tool" title="表情">
+              <svg viewBox="0 0 24 24" width="22" height="22"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.500"/><circle cx="9" cy="10" r="1" fill="currentColor"/><circle cx="15" cy="10" r="1" fill="currentColor"/><path d="M8 14.500c1 1.500 2.300 2.200 4 2.200s3-.7 4-2.200" fill="none" stroke="currentColor" stroke-width="1.500" stroke-linecap="round"/></svg>
+            </button>
+            <button id="fileBtn" class="tool" title="发送文件">
+              <svg viewBox="0 0 24 24" width="22" height="22"><path d="M3 6.500h7l2 2.500h9v10H3z" fill="none" stroke="currentColor" stroke-width="1.500" stroke-linejoin="round"/></svg>
+            </button>
+            <button id="imgBtn" class="tool" title="发送图片">
+              <svg viewBox="0 0 24 24" width="22" height="22"><rect x="3" y="5" width="18" height="14" rx="2" fill="none" stroke="currentColor" stroke-width="1.500"/><circle cx="9" cy="10" r="1.500" fill="currentColor"/><path d="M4 17l5-4.500 3.500 3 3-2.500L21 17" fill="none" stroke="currentColor" stroke-width="1.500" stroke-linejoin="round"/></svg>
+            </button>
+            <input id="imgInput" type="file" accept="image/png,image/jpeg,image/gif,image/webp" hidden>
+            <button id="micBtn" class="tool" title="语音">
+              <svg viewBox="0 0 24 24" width="22" height="22"><rect x="9" y="3" width="6" height="11" rx="3" fill="none" stroke="currentColor" stroke-width="1.500"/><path d="M5.500 11.500a6.500 6.500 0 0 0 13 0M12 18v3" fill="none" stroke="currentColor" stroke-width="1.500" stroke-linecap="round"/></svg>
+            </button>
+            <button id="locBtn" class="tool" title="位置">
+              <svg viewBox="0 0 24 24" width="22" height="22"><path d="M12 21s7-6.100 7-11.500A7 7 0 0 0 5 9.500C5 14.900 12 21 12 21z" fill="none" stroke="currentColor" stroke-width="1.500" stroke-linejoin="round"/><circle cx="12" cy="9.500" r="2.500" fill="none" stroke="currentColor" stroke-width="1.500"/></svg>
+            </button>
+            <input id="fileInput" type="file" hidden>
+          </div>
+          <div id="recBar" class="rec-bar hidden"><span class="rec-dot"></span><span id="recTime">0:00</span><span class="rec-tip">正在录音,最长 60 秒</span><button id="recCancel" class="plain">取消</button><button id="recSend" class="primary">发送</button></div>
+          <textarea id="input" maxlength="4000" spellcheck="false"></textarea>
+          <div class="send-row">
+            <span class="hint">按下 Enter 发送,Shift+Enter 换行</span>
+            <button id="sendBtn" class="send">发送(S)</button>
+          </div>
+        </footer>
+      </div>
+    </main>
+  </section>
+
+  <div id="modal" class="modal hidden">
+    <div class="dialog">
+      <h3>发起群聊</h3>
+      <input id="groupName" maxlength="30" placeholder="群名称">
+      <div class="pick-title">选择成员</div>
+      <ul id="pickList" class="pick"></ul>
+      <div id="groupError" class="error"></div>
+      <div class="actions">
+        <button id="groupCancel" class="plain">取消</button>
+        <button id="groupOk" class="primary">完成</button>
+      </div>
+    </div>
+  </div>
+  <div id="toast" class="toast hidden"></div>
+  <div id="inviteModal" class="modal hidden">
+    <div class="dialog">
+      <h3>邀请成员</h3>
+      <ul id="invitePick" class="pick"></ul>
+      <div id="inviteError" class="error"></div>
+      <div class="actions">
+        <button id="inviteCancel" class="plain">取消</button>
+        <button id="inviteOk" class="primary">完成</button>
+      </div>
+    </div>
+  </div>
+  <div id="fwdModal" class="modal hidden">
+    <div class="dialog">
+      <h3 id="fwdTitle"></h3>
+      <ul id="fwdPick" class="pick"></ul>
+      <div id="fwdError" class="error"></div>
+      <div class="actions">
+        <button id="fwdCancel" class="plain">取消</button>
+        <button id="fwdOk" class="primary">发送</button>
+      </div>
+    </div>
+  </div>
+  <ul id="ctxMenu" class="ctx-menu hidden"></ul>
+  <div id="locModal" class="modal hidden">
+    <div class="dialog">
+      <h3>发送位置</h3>
+      <input id="locTitle" type="text" maxlength="60" placeholder="位置名称(如:公司)">
+      <input id="locAddr" type="text" maxlength="100" placeholder="详细地址(可选)">
+      <div class="loc-coords"><input id="locLat" type="text" placeholder="纬度"><input id="locLng" type="text" placeholder="经度"></div>
+      <button id="locGet" class="plain">获取当前位置</button>
+      <div id="locError" class="error"></div>
+      <div class="actions"><button id="locCancel" class="plain">取消</button><button id="locOk" class="primary">发送</button></div>
+    </div>
+  </div>
+  <div id="noticeModal" class="modal hidden">
+    <div class="dialog merged-dialog">
+      <h3>历史公告</h3>
+      <div id="noticeList" class="merged-list"></div>
+      <div class="actions"><button id="noticeClose" class="plain">关闭</button></div>
+    </div>
+  </div>
+  <div id="mergedModal" class="modal hidden">
+    <div class="dialog merged-dialog">
+      <h3 id="mergedTitle"></h3>
+      <div id="mergedList" class="merged-list"></div>
+      <div class="actions"><button id="mergedClose" class="plain">关闭</button></div>
+    </div>
+  </div>
+  <div id="lightbox" class="hidden"><img alt=""></div>
+  <script src="/app.js"></script>
+</body>
+</html>

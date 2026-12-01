@@ -1,0 +1,10 @@
+target/
+logs/
+data/
+.m2repo/
+.idea/
+*.iml
+*.db
+*.db-shm
+*.db-wal
+*.log
