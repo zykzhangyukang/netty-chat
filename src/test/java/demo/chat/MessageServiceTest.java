@@ -285,4 +285,23 @@ public class MessageServiceTest {
         groups.kick(alice, group, carol);
         assertEquals(2, msgs.readStates(alice, group).size());
     }
+
+    @Test
+    public void removedMemberCannotReadHistoryOrSync() {
+        long group = chat.createGroup(alice, "g", Collections.singletonList(bob));
+        msgs.send(alice, group, "before", 1, text("private"), null, null);
+        new GroupService(db).kick(alice, group, bob);
+        try {
+            msgs.history(bob, group, 0, 30);
+            fail("removed member could read history");
+        } catch (BizException expected) {
+            // Access must be checked even for conversations that still have messages.
+        }
+        try {
+            msgs.sync(bob, group, 0);
+            fail("removed member could sync messages");
+        } catch (BizException expected) {
+            // No messages should be returned after removal.
+        }
+    }
 }

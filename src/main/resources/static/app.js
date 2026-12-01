@@ -170,6 +170,21 @@
     m.convs.forEach(function (c) { convs[c.id] = c; });
     S.convs = convs; S.reported = {}; S.readMembers = {}; S.members = {};
     m.convs.forEach(function (c) { S.reported[c.id] = c.lastReadSeq; });
+    if (S.cur && !S.convs[S.cur]) {
+      var removed = S.cur;
+      S.cur = null; S.reply = null;
+      exitSelect();
+      Object.keys(S.pending).forEach(function (key) {
+        if (S.pending[key].convId === removed) { clearTimeout(S.pending[key].timer); delete S.pending[key]; }
+      });
+      delete S.msgs[removed]; delete S.loaded[removed]; delete S.hasMore[removed];
+      delete S.vh[removed]; delete S.reads[removed];
+      sessionStorage.removeItem('curConv');
+      $('composer').classList.add('hidden');
+      $('chatTitle').textContent = ''; $('chatSub').textContent = ''; $('msgs').textContent = '';
+      $('infoBtn').classList.add('hidden');
+      closeGroupPanel(); syncPane();
+    }
     renderList();
     send({ type: 'users' });
     // 重连后补齐所有已加载会话在断线期间错过的消息(当前会话在下方单独处理)
@@ -182,6 +197,7 @@
     if (!S.cur) {
       var saved = parseInt(sessionStorage.getItem('curConv'), 10);
       if (saved && S.convs[saved]) { openConv(saved); resendPending(); return; }
+      if (saved) { sessionStorage.removeItem('curConv'); }
     }
     if (S.cur && S.convs[S.cur]) {
       // 重连后补齐断线期间的消息
@@ -1577,6 +1593,7 @@
     var name = S.convs[id] ? convName(S.convs[id]) : '该群聊';
     delete S.convs[id]; delete S.msgs[id]; delete S.loaded[id]; delete S.members[id];
     delete S.reads[id]; delete S.readMembers[id];
+    if (sessionStorage.getItem('curConv') === String(id)) { sessionStorage.removeItem('curConv'); }
     if (S.cur === id) {
       S.cur = null; closeGroupPanel();
       $('composer').classList.add('hidden');

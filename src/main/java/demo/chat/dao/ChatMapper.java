@@ -152,13 +152,15 @@ public interface ChatMapper {
                          @Param("beforeId") long beforeId, @Param("limit") int limit);
 
     /** 向前翻页:seq 小于 beforeSeq 的最近 limit 条,按 seq 倒序返回。 */
-    @Select(MSG_SQL + "WHERE m.conv_id = #{convId} AND m.seq < #{beforeSeq} ORDER BY m.seq DESC LIMIT #{limit}")
-    List<Msg> history(@Param("convId") long convId, @Param("beforeSeq") long beforeSeq,
+    @Select(MSG_SQL + "JOIN conv_member viewer ON viewer.conv_id = m.conv_id AND viewer.user_id = #{userId} "
+            + "WHERE m.conv_id = #{convId} AND m.seq < #{beforeSeq} ORDER BY m.seq DESC LIMIT #{limit}")
+    List<Msg> history(@Param("userId") long userId, @Param("convId") long convId, @Param("beforeSeq") long beforeSeq,
                       @Param("limit") int limit);
 
     /** 断线补发:seq 大于 afterSeq 的消息,按 seq 正序返回。 */
-    @Select(MSG_SQL + "WHERE m.conv_id = #{convId} AND m.seq > #{afterSeq} ORDER BY m.seq ASC LIMIT #{limit}")
-    List<Msg> after(@Param("convId") long convId, @Param("afterSeq") long afterSeq,
+    @Select(MSG_SQL + "JOIN conv_member viewer ON viewer.conv_id = m.conv_id AND viewer.user_id = #{userId} "
+            + "WHERE m.conv_id = #{convId} AND m.seq > #{afterSeq} ORDER BY m.seq ASC LIMIT #{limit}")
+    List<Msg> after(@Param("userId") long userId, @Param("convId") long convId, @Param("afterSeq") long afterSeq,
                     @Param("limit") int limit);
 
     @Update("UPDATE message SET status = 1 WHERE conv_id = #{convId} AND seq = #{seq} "
@@ -179,8 +181,10 @@ public interface ChatMapper {
             + "AND last_read_seq < #{seq}")
     int advanceRead(@Param("convId") long convId, @Param("userId") long userId, @Param("seq") long seq);
 
-    @Select("SELECT user_id, last_read_seq FROM conv_member WHERE conv_id = #{convId}")
-    List<ReadState> readStates(@Param("convId") long convId);
+    @Select("SELECT members.user_id, members.last_read_seq FROM conv_member members "
+            + "JOIN conv_member viewer ON viewer.conv_id = members.conv_id AND viewer.user_id = #{userId} "
+            + "WHERE members.conv_id = #{convId}")
+    List<ReadState> readStates(@Param("userId") long userId, @Param("convId") long convId);
 
     // ---------- 文件 ----------
     @Insert("INSERT INTO file_meta(id, owner_id, name, size, mime, path, created_at) "

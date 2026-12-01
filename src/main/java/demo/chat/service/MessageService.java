@@ -210,32 +210,36 @@ public final class MessageService {
     }
 
     public HistoryResult history(long userId, long convId, long beforeSeq, int limit) {
-        requireMember(userId, convId);
         final int n = Math.max(1, Math.min(limit, MAX_PAGE));
         final long before = beforeSeq <= 0 ? Long.MAX_VALUE : beforeSeq;
         return db.read(s -> {
             ChatMapper m = s.getMapper(ChatMapper.class);
-            List<Msg> list = m.history(convId, before, n + 1);
+            if (m.findMember(convId, userId) == null) {
+                throw new BizException("你不在该会话中");
+            }
+            List<Msg> list = m.history(userId, convId, before, n + 1);
             boolean more = list.size() > n;
             if (more) {
                 list = list.subList(0, n);
             }
             Collections.reverse(list);
-            return new HistoryResult(list, m.readStates(convId), more);
+            return new HistoryResult(list, m.readStates(userId, convId), more);
         });
     }
 
     /** 断线重连后补发:返回 seq 大于 afterSeq 的消息,正序。 */
     public HistoryResult sync(long userId, long convId, long afterSeq) {
-        requireMember(userId, convId);
         return db.read(s -> {
             ChatMapper m = s.getMapper(ChatMapper.class);
-            List<Msg> list = m.after(convId, Math.max(0, afterSeq), MAX_SYNC + 1);
+            if (m.findMember(convId, userId) == null) {
+                throw new BizException("你不在该会话中");
+            }
+            List<Msg> list = m.after(userId, convId, Math.max(0, afterSeq), MAX_SYNC + 1);
             boolean more = list.size() > MAX_SYNC;
             if (more) {
                 list = list.subList(0, MAX_SYNC);
             }
-            return new HistoryResult(list, m.readStates(convId), more);
+            return new HistoryResult(list, m.readStates(userId, convId), more);
         });
     }
 
@@ -245,7 +249,7 @@ public final class MessageService {
             if (m.findMember(convId, userId) == null) {
                 throw new BizException("你不在该会话中");
             }
-            return m.readStates(convId);
+            return m.readStates(userId, convId);
         });
     }
 

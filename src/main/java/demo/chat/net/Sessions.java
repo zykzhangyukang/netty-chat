@@ -43,6 +43,21 @@ public final class Sessions {
         return n;
     }
 
+    /** 登出时断开使用该 token 的所有设备,不影响同一用户的其他登录。 */
+    void revokeToken(String token) {
+        if (token == null) {
+            return;
+        }
+        for (Set<Channel> set : online.values()) {
+            for (Channel ch : set) {
+                SessionUser session = ch.attr(SessionUser.KEY).get();
+                if (session != null && token.equals(session.token)) {
+                    ch.close();
+                }
+            }
+        }
+    }
+
     /** 推送给用户的所有在线设备。慢连接积压过多时跳过,避免撑爆内存。 */
     void push(long userId, JsonObject msg) {
         Set<Channel> set = online.get(userId);

@@ -10,6 +10,27 @@ import static org.junit.Assert.*;
 
 public class SessionsTest {
     @Test
+    public void logoutClosesOnlyChannelsUsingRevokedToken() {
+        Sessions sessions = new Sessions();
+        EmbeddedChannel first = new EmbeddedChannel();
+        EmbeddedChannel second = new EmbeddedChannel();
+        EmbeddedChannel otherLogin = new EmbeddedChannel();
+        first.attr(SessionUser.KEY).set(new SessionUser(1, "alice", "old"));
+        second.attr(SessionUser.KEY).set(new SessionUser(1, "alice", "old"));
+        otherLogin.attr(SessionUser.KEY).set(new SessionUser(1, "alice", "new"));
+        sessions.add(1, first);
+        sessions.add(1, second);
+        sessions.add(1, otherLogin);
+        sessions.revokeToken("old");
+        assertFalse(first.isOpen());
+        assertFalse(second.isOpen());
+        assertTrue(otherLogin.isOpen());
+        first.finishAndReleaseAll();
+        second.finishAndReleaseAll();
+        otherLogin.finishAndReleaseAll();
+    }
+
+    @Test
     public void reconnectAndDisconnectDoNotLoseLiveChannel() throws Exception {
         Sessions sessions = new Sessions();
         for (int i = 0; i < 200; i++) {

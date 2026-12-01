@@ -118,5 +118,18 @@ function client(token) {
   await expectErr(ca, { type: 'group_quit', convId: conv }, 'cannot quit single chat');
   const bad = new WebSocket(base.replace('http', 'ws') + '/ws?token=bad');
   await new Promise(r => { bad.onerror = r; bad.onclose = r; }); assert(true, 'bad token rejected');
+  const freshToken = await login(a);
+  const freshClient = await client(freshToken);
+  await freshClient.wait(m => m.type === 'init');
+  const closedA = new Promise(r => ca.ws.addEventListener('close', r, { once: true }));
+  const closedA2 = new Promise(r => ca2.ws.addEventListener('close', r, { once: true }));
+  const logoutResponse = await fetch(base + '/api/logout',
+    { method: 'POST', headers: { Authorization: 'Bearer ' + ta } });
+  assert(logoutResponse.ok, 'logout succeeds');
+  await Promise.race([Promise.all([closedA, closedA2]), sleep(3000).then(() => { throw Error('logout did not close sockets'); })]);
+  assert(true, 'logout closes all sockets using the revoked token');
+  freshClient.send({ type: 'ping' });
+  await freshClient.wait(m => m.type === 'pong');
+  assert(true, 'logout preserves other login for the same user');
   console.log('ALL PASSED'); process.exit(0);
 })().catch(e => { console.error('ERROR', e); process.exit(1); });

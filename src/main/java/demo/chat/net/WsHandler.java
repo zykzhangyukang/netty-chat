@@ -62,6 +62,12 @@ final class WsHandler extends SimpleChannelInboundHandler<TextWebSocketFrame> {
                 return;
             }
             sessions.add(user.id, ctx.channel());
+            try {
+                auth.verify(user.token);
+            } catch (AuthException e) {
+                ctx.close();
+                return;
+            }
             LOG.info("ws connected: user={}({}) remote={} channel={}", user.name, user.id,
                     ctx.channel().remoteAddress(), ctx.channel().id().asShortText());
             sendInit(ctx);
@@ -118,11 +124,15 @@ final class WsHandler extends SimpleChannelInboundHandler<TextWebSocketFrame> {
         }
         long t0 = System.nanoTime();
         try {
+            auth.verify(user.token);
             dispatch(ctx, type, req);
             if (!"ping".equals(type)) {
                 LOG.debug("ws handled: user={} type={} conv={} cost={}ms", user.id, type, str(req, "convId"),
                         (System.nanoTime() - t0) / 1000000);
             }
+        } catch (AuthException e) {
+            reply(ctx, error("auth", e.getMessage()));
+            ctx.close();
         } catch (BizException e) {
             LOG.warn("ws rejected: user={} type={} conv={} reason={}", user.id, type, str(req, "convId"),
                     e.getMessage());
@@ -203,13 +213,6 @@ final class WsHandler extends SimpleChannelInboundHandler<TextWebSocketFrame> {
     }
 
     private void onPing(ChannelHandlerContext ctx) {
-        try {
-            auth.verify(user.token);
-        } catch (AuthException e) {
-            reply(ctx, error("auth", e.getMessage()));
-            ctx.close();
-            return;
-        }
         reply(ctx, Json.obj("pong"));
     }
 

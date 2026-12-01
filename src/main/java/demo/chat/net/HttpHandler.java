@@ -120,7 +120,9 @@ final class HttpHandler extends SimpleChannelInboundHandler<FullHttpRequest> {
         } else if (m == HttpMethod.POST && "/api/login".equals(path)) {
             login(ctx, req);
         } else if (m == HttpMethod.POST && "/api/logout".equals(path)) {
-            auth.logout(bearer(req, qs));
+            String token = bearer(req, qs);
+            auth.logout(token);
+            sessions.revokeToken(token);
             json(ctx, req, HttpResponseStatus.OK, "{}");
         } else if (m == HttpMethod.POST && "/api/files".equals(path)) {
             upload(ctx, req, qs);
