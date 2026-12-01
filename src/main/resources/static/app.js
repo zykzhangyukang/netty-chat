@@ -5,10 +5,11 @@
   var S = {
     token: sessionStorage.getItem('token'), me: null, ws: null, retry: 0, pingTimer: null, closing: false,
     convs: {}, cur: null, msgs: {}, reads: {}, hasMore: {}, users: [], tab: 'convs',
-    pending: {}, reply: null, loaded: {}, reported: {}, readMembers: {}
+    pending: {}, reply: null, loaded: {}, reported: {}, readMembers: {}, ready: false
     , members: {}
   };
   var RECALL_MS = 2 * 60 * 1000;
+  var preInitEvents = [];
 
   // ---------- 小工具 ----------
   function el(tag, cls, text) {
@@ -71,9 +72,10 @@
   });
   function logout() {
     S.closing = true;
+    S.ready = false;
     if (S.ws) { S.ws.close(); }
     clearInterval(S.pingTimer);
-    clearTimeout(readTimer);
+    clearReadTimers();
     Object.keys(S.pending).forEach(function (key) { clearTimeout(S.pending[key].timer); });
     clearSyncing();
     clearRetryTimers();
@@ -82,6 +84,7 @@
     S.token = null; S.me = null; S.cur = null; S.pending = {}; S.reply = null;
     S.convs = {}; S.msgs = {}; S.reads = {}; S.readMembers = {}; S.loaded = {}; S.hasMore = {}; S.vh = {};
     S.reported = {}; S.members = {}; syncing = {};
+    preInitEvents = [];
     document.title = 'Netty Chat';
     S.card = null; S.q = ''; S.rawQ = ''; $('search').value = '';
     $('app').classList.remove('in-chat'); $('app').classList.remove('in-card');
@@ -101,6 +104,8 @@
     s.className = 'state ' + (on ? 'on' : 'off');
   }
   function connect() {
+    S.ready = false;
+    preInitEvents = [];
     var proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
     var ws = new WebSocket(proto + location.host + '/ws?token=' + encodeURIComponent(S.token));
     S.ws = ws;
@@ -110,6 +115,7 @@
       S.pingTimer = setInterval(function () { send({ type: 'ping' }); }, 25000);
     };
     ws.onmessage = function (e) {
+      if (S.ws !== ws) { return; }
       var m;
       try { m = JSON.parse(e.data); } catch (x) { return; }
       handle(m);
@@ -135,6 +141,11 @@
 
   // ---------- 协议分发 ----------
   function handle(m) {
+    if (!S.ready && m.type !== 'init' && (m.type === 'msg' || m.type === 'conv'
+        || m.type === 'conv_removed' || m.type === 'msg_op' || m.type === 'receipt')) {
+      preInitEvents.push(m);
+      return;
+    }
     switch (m.type) {
       case 'init': onInit(m); break;
       case 'msg': onMsg(m.msg); break;
@@ -219,6 +230,7 @@
   }
   function onInit(m) {
     S.me = m.me;
+    S.ready = true;
     loadDrafts();
     var a = $('meAvatar');
     a.textContent = m.me.name.charAt(0).toUpperCase(); a.style.background = colorOf(m.me.name);
@@ -232,6 +244,7 @@
     });
     if (S.cur && !S.convs[S.cur]) {
       var removed = S.cur;
+      clearReadTimers();
       S.cur = null; S.reply = null;
       exitSelect();
       delete S.msgs[removed]; delete S.loaded[removed]; delete S.hasMore[removed];
@@ -244,6 +257,7 @@
     }
     send({ type: 'users' });
     clearRetryTimers();
+    clearSyncing();
     m.convs.forEach(function (c) {
       var seq = Math.min(previousReported[c.id] || 0, c.maxSeq);
       if (seq > c.lastReadSeq && send({ type: 'read', convId: c.id, seq: seq })) {
@@ -252,9 +266,12 @@
         c.unread = Math.max(0, c.maxSeq - seq);
       }
     });
+    var queued = preInitEvents;
+    preInitEvents = [];
+    queued.forEach(handle);
+    if (S.jump) { S.jump.asked = 0; }
     renderList(); updateTitle();
     // 重连后补齐所有已加载会话在断线期间错过的消息(当前会话在下方单独处理)
-    clearSyncing();
     Object.keys(S.convs).forEach(function (k) {
       var cid = S.convs[k].id, l = S.msgs[cid];
       if (cid !== S.cur && S.loaded[cid] && l && l.length) {
@@ -446,12 +463,21 @@
   }
 
   // ---------- 已读上报(防抖) ----------
-  var readTimer = null;
+  var readTimers = {};
+  function clearReadTimers() {
+    Object.keys(readTimers).forEach(function (id) { clearTimeout(readTimers[id]); });
+    readTimers = {};
+  }
+  function cancelReadTimer(convId) {
+    if (readTimers[convId]) { clearTimeout(readTimers[convId]); delete readTimers[convId]; }
+  }
   function markRead(convId) {
     var c = S.convs[convId];
     if (!c || c.maxSeq <= (S.reported[convId] || 0)) { return; }
-    clearTimeout(readTimer);
-    readTimer = setTimeout(function () {
+    cancelReadTimer(convId);
+    readTimers[convId] = setTimeout(function () {
+      delete readTimers[convId];
+      if (S.cur !== convId) { return; }
       var cc = S.convs[convId];
       if (!cc || cc.maxSeq <= (S.reported[convId] || 0)) { return; }
       if (send({ type: 'read', convId: convId, seq: cc.maxSeq })) {
@@ -655,8 +681,9 @@
       var first = 0;
       for (var i = 0; i < list.length; i++) { if (list[i].seq) { first = list[i].seq; break; } }
       if (S.hasMore[j.convId] && first && j.asked !== first) {
-        j.asked = first;
-        send({ type: 'history', convId: j.convId, beforeSeq: first });
+        if (send({ type: 'history', convId: j.convId, beforeSeq: first })) {
+          j.asked = first;
+        }
       } else { S.jump = null; }
       return;
     }
@@ -710,7 +737,7 @@
   Array.prototype.forEach.call(document.querySelectorAll('.tab'), function (b) {
     b.addEventListener('click', function () {
       S.tab = b.getAttribute('data-tab');
-      if (window.innerWidth <= 760) { S.cur = null; S.card = null; }
+      if (window.innerWidth <= 760) { clearReadTimers(); S.cur = null; S.card = null; }
       if (window.innerWidth <= 760) { sessionStorage.removeItem('curConv'); }
       Array.prototype.forEach.call(document.querySelectorAll('.tab'), function (x) { x.classList.toggle('active', x === b); });
       if (S.tab === 'users') { send({ type: 'users' }); }
@@ -722,6 +749,7 @@
   function openConv(id) {
     var c = S.convs[id];
     if (!c) { return; }
+    if (S.cur !== c.id) { clearReadTimers(); }
     saveDraft();
     id = c.id; S.cur = id; S.reply = null;
     sessionStorage.setItem('curConv', String(id));
@@ -749,6 +777,7 @@
   }
   $('backBtn').addEventListener('click', function () {
     saveDraft();
+    clearReadTimers();
     S.cur = null;
     sessionStorage.removeItem('curConv');
     syncPane(); renderList();
@@ -1710,6 +1739,7 @@
     delete S.convs[id]; delete S.msgs[id]; delete S.loaded[id]; delete S.members[id];
     delete S.reads[id]; delete S.readMembers[id]; delete S.hasMore[id]; delete S.vh[id];
     delete S.reported[id];
+    cancelReadTimer(id);
     if (readRetries[id]) { clearTimeout(readRetries[id]); delete readRetries[id]; }
     if (historyRetries[id]) { clearTimeout(historyRetries[id]); delete historyRetries[id]; }
     if (syncing[id]) { clearTimeout(syncing[id].timer); delete syncing[id]; }
