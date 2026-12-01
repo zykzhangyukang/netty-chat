@@ -73,9 +73,13 @@
     S.closing = true;
     if (S.ws) { S.ws.close(); }
     clearInterval(S.pingTimer);
+    clearTimeout(readTimer);
+    Object.keys(S.pending).forEach(function (key) { clearTimeout(S.pending[key].timer); });
     sessionStorage.removeItem('token');
     sessionStorage.removeItem('curConv');
-    S.token = null; S.cur = null; S.convs = {}; S.msgs = {}; S.reads = {}; S.readMembers = {}; S.loaded = {}; S.hasMore = {}; S.vh = {};
+    S.token = null; S.me = null; S.cur = null; S.pending = {}; S.reply = null;
+    S.convs = {}; S.msgs = {}; S.reads = {}; S.readMembers = {}; S.loaded = {}; S.hasMore = {}; S.vh = {};
+    S.reported = {}; S.members = {}; syncing = {};
     document.title = 'Netty Chat';
     S.card = null; S.q = ''; S.rawQ = ''; $('search').value = '';
     $('app').classList.remove('in-chat'); $('app').classList.remove('in-card');
@@ -170,13 +174,13 @@
     m.convs.forEach(function (c) { convs[c.id] = c; });
     S.convs = convs; S.reported = {}; S.readMembers = {}; S.members = {};
     m.convs.forEach(function (c) { S.reported[c.id] = c.lastReadSeq; });
+    Object.keys(S.pending).forEach(function (key) {
+      if (!S.convs[S.pending[key].convId]) { clearTimeout(S.pending[key].timer); delete S.pending[key]; }
+    });
     if (S.cur && !S.convs[S.cur]) {
       var removed = S.cur;
       S.cur = null; S.reply = null;
       exitSelect();
-      Object.keys(S.pending).forEach(function (key) {
-        if (S.pending[key].convId === removed) { clearTimeout(S.pending[key].timer); delete S.pending[key]; }
-      });
       delete S.msgs[removed]; delete S.loaded[removed]; delete S.hasMore[removed];
       delete S.vh[removed]; delete S.reads[removed];
       sessionStorage.removeItem('curConv');
@@ -191,7 +195,10 @@
     syncing = {};
     Object.keys(S.convs).forEach(function (k) {
       var cid = S.convs[k].id, l = S.msgs[cid];
-      if (cid !== S.cur && S.loaded[cid] && l && l.length && lastSeq(l) < S.convs[k].maxSeq) { syncFrom(cid, lastSeq(l)); }
+      if (cid !== S.cur && S.loaded[cid] && l && l.length) {
+        var cursor = syncCursor(cid);
+        if (cursor < S.convs[k].maxSeq) { syncFrom(cid, cursor); }
+      }
     });
     // 刷新后回到刷新前打开的会话
     if (!S.cur) {
@@ -202,15 +209,28 @@
     if (S.cur && S.convs[S.cur]) {
       // 重连后补齐断线期间的消息
       var list = S.msgs[S.cur];
-      if (list && list.length) { send({ type: 'sync', convId: S.cur, afterSeq: lastSeq(list) }); }
+      if (list && list.length) { syncFrom(S.cur, syncCursor(S.cur)); }
       else { send({ type: 'history', convId: S.cur, beforeSeq: 0 }); }
       markRead(S.cur);
     }
     resendPending();
   }
-  function lastSeq(list) {
-    for (var i = list.length - 1; i >= 0; i--) { if (list[i].seq) { return list[i].seq; } }
-    return 0;
+  // ACK 不是消息确认;只从已收到的连续消息末尾补发,避免断线时跳过缺口。
+  function syncCursor(convId) {
+    var list = S.msgs[convId] || [], seen = {}, first = 0, earliestPending = 0;
+    list.forEach(function (m) {
+      if (!m.seq) { return; }
+      if (S.pending[m.clientMsgId]) {
+        if (!earliestPending || m.seq < earliestPending) { earliestPending = m.seq; }
+        return;
+      }
+      seen[m.seq] = true;
+      if (!first || m.seq < first) { first = m.seq; }
+    });
+    if (!first) { return 0; }
+    if (earliestPending && earliestPending <= first) { first = earliestPending - 1; }
+    while (seen[first + 1]) { first++; }
+    return first;
   }
   // 按序号补发某会话 afterSeq 之后的消息;同一会话同时只发一个请求
   var syncing = {};
@@ -248,8 +268,8 @@
     var c = S.convs[m.convId];
     if (!c) { return; }
     // 序号出现空洞(例如漏推)时先补齐,再追加
-    var prev = S.loaded[m.convId] && S.msgs[m.convId] ? lastSeq(S.msgs[m.convId]) : 0;
-    if (prev && m.seq > prev + 1) { syncFrom(m.convId, prev); }
+    var prev = S.loaded[m.convId] ? syncCursor(m.convId) : 0;
+    if (S.loaded[m.convId] && m.seq > prev + 1) { syncFrom(m.convId, prev); }
     merge(m.convId, [m]);
     c.maxSeq = Math.max(c.maxSeq, m.seq);
     c.last = m; c.lastMsgAt = m.createdAt;
@@ -1591,8 +1611,12 @@
   }
   function onConvRemoved(id) {
     var name = S.convs[id] ? convName(S.convs[id]) : '该群聊';
+    Object.keys(S.pending).forEach(function (key) {
+      if (S.pending[key].convId === id) { clearTimeout(S.pending[key].timer); delete S.pending[key]; }
+    });
     delete S.convs[id]; delete S.msgs[id]; delete S.loaded[id]; delete S.members[id];
-    delete S.reads[id]; delete S.readMembers[id];
+    delete S.reads[id]; delete S.readMembers[id]; delete S.hasMore[id]; delete S.vh[id];
+    delete S.reported[id]; delete syncing[id];
     if (sessionStorage.getItem('curConv') === String(id)) { sessionStorage.removeItem('curConv'); }
     if (S.cur === id) {
       S.cur = null; closeGroupPanel();

@@ -266,9 +266,11 @@ public final class MessageService {
     }
 
     public SendResult recall(long userId, long convId, long seq) {
-        requireMember(userId, convId);
         return db.write(s -> {
             ChatMapper m = s.getMapper(ChatMapper.class);
+            if (m.findMember(convId, userId) == null) {
+                throw new BizException("你不在该会话中");
+            }
             Msg msg = m.findMsg(convId, seq);
             MessageTypeHandler h = msg == null ? null : registry.get(msg.type);
             if (msg == null || h == null || !h.traits().recallable || msg.senderId != userId) {

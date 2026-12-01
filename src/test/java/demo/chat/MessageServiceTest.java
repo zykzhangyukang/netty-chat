@@ -304,4 +304,17 @@ public class MessageServiceTest {
             // No messages should be returned after removal.
         }
     }
+
+    @Test
+    public void removedMemberCannotRecallOwnMessage() {
+        long group = chat.createGroup(alice, "g", Collections.singletonList(bob));
+        msgs.send(bob, group, "own", 1, text("before leaving"), null, null);
+        new GroupService(db).kick(alice, group, bob);
+        try {
+            msgs.recall(bob, group, 1);
+            fail("removed member could recall a message");
+        } catch (BizException expected) {
+            assertEquals(0, msgs.history(alice, group, 0, 30).msgs.get(0).status.intValue());
+        }
+    }
 }
