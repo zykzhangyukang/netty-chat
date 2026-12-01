@@ -94,6 +94,10 @@ public final class MessageService {
             if (m.findMember(convId, userId) == null) {
                 throw new BizException("你不在该会话中");
             }
+            Msg existing = m.findByClientMsgId(convId, userId, clientMsgId);
+            if (existing != null) {
+                return new SendResult(existing, true, m.memberIds(convId));
+            }
             final JsonObject clean = h.validate(payload == null ? new JsonObject() : payload,
                     new SendContext(userId, convId, chat::fileMeta, chat::canReadFile,
                             (sourceConvId, seq) -> m.findMember(sourceConvId, userId) == null

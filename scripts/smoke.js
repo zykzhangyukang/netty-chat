@@ -131,5 +131,10 @@ function client(token) {
   freshClient.send({ type: 'ping' });
   await freshClient.wait(m => m.type === 'pong');
   assert(true, 'logout preserves other login for the same user');
+  for (let i = 0; i < 40; i++) { freshClient.send({ type: 'ping' }); }
+  freshClient.send({ type: 'sync', convId: conv, afterSeq: 0 });
+  const limited = await freshClient.wait(m => m.type === 'error' && m.ref === 'sync');
+  assert(limited.code === 'rate_limited' && limited.convId === conv,
+    'rate-limited sync identifies the conversation for retry');
   console.log('ALL PASSED'); process.exit(0);
 })().catch(e => { console.error('ERROR', e); process.exit(1); });

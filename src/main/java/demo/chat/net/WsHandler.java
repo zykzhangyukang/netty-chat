@@ -119,7 +119,11 @@ final class WsHandler extends SimpleChannelInboundHandler<TextWebSocketFrame> {
         }
         if (!limiter.tryAcquire()) {
             LOG.warn("ws rate limited: user={} type={}", user.id, type);
-            reply(ctx, error(type, "操作过于频繁,请稍后再试"));
+            JsonObject err = error(type, "操作过于频繁,请稍后再试");
+            err.addProperty("code", "rate_limited");
+            copy(req, err, "convId");
+            copy(req, err, "clientMsgId");
+            reply(ctx, err);
             return;
         }
         long t0 = System.nanoTime();
@@ -138,10 +142,14 @@ final class WsHandler extends SimpleChannelInboundHandler<TextWebSocketFrame> {
                     e.getMessage());
             JsonObject err = error(type, e.getMessage());
             copy(req, err, "clientMsgId");
+            copy(req, err, "convId");
             reply(ctx, err);
         } catch (Exception e) {
             LOG.error("ws failed: user={} type={} conv={}", user.id, type, str(req, "convId"), e);
-            reply(ctx, error(type, "服务器繁忙,请稍后重试"));
+            JsonObject err = error(type, "服务器繁忙,请稍后重试");
+            copy(req, err, "convId");
+            copy(req, err, "clientMsgId");
+            reply(ctx, err);
         }
     }
 

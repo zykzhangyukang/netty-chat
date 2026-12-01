@@ -81,6 +81,18 @@ public class MessageServiceTest {
     }
 
     @Test
+    public void duplicateMergedForwardSurvivesSourceRecall() {
+        text(alice, "original", "before recall");
+        long group = chat.createGroup(bob, "forward", Collections.singletonList(carol));
+        MessageService.SendResult first = msgs.send(bob, group, "forward-retry", 4, merged(conv, 1), null, null);
+        msgs.recall(alice, conv, 1);
+        MessageService.SendResult retry = msgs.send(bob, group, "forward-retry", 4, merged(conv, 1), null, null);
+        assertTrue(retry.duplicate);
+        assertEquals(first.msg.id, retry.msg.id);
+        assertEquals(1, msgs.history(carol, group, 0, 30).msgs.size());
+    }
+
+    @Test
     public void readCursorOnlyMovesForward() {
         text(alice, "c1", "1"); text(alice, "c2", "2"); text(alice, "c3", "3");
         assertEquals(3L, msgs.markRead(bob, conv, 3).seq);

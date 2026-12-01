@@ -75,6 +75,7 @@
     clearInterval(S.pingTimer);
     clearTimeout(readTimer);
     Object.keys(S.pending).forEach(function (key) { clearTimeout(S.pending[key].timer); });
+    clearSyncing();
     sessionStorage.removeItem('token');
     sessionStorage.removeItem('curConv');
     S.token = null; S.me = null; S.cur = null; S.pending = {}; S.reply = null;
@@ -160,6 +161,22 @@
   }
   function onError(m) {
     if (m.ref === 'auth') { toast(m.message); logout(); return; }
+    if (m.ref === 'sync' && m.convId) {
+      var state = syncing[m.convId];
+      if (state) {
+        if (m.code === 'rate_limited') {
+          if (!state.timer) {
+            state.timer = setTimeout(function () {
+              delete syncing[m.convId];
+              if (S.convs[m.convId]) { syncFrom(m.convId, syncCursor(m.convId)); }
+            }, 5500 + Math.random() * 1000);
+          }
+          return;
+        }
+        clearTimeout(state.timer);
+        delete syncing[m.convId];
+      }
+    }
     if (m.ref === 'send' && m.clientMsgId && S.pending[m.clientMsgId]) {
       S.pending[m.clientMsgId].failed = true; renderMsgs(false);
     }
@@ -192,7 +209,7 @@
     renderList();
     send({ type: 'users' });
     // 重连后补齐所有已加载会话在断线期间错过的消息(当前会话在下方单独处理)
-    syncing = {};
+    clearSyncing();
     Object.keys(S.convs).forEach(function (k) {
       var cid = S.convs[k].id, l = S.msgs[cid];
       if (cid !== S.cur && S.loaded[cid] && l && l.length) {
@@ -234,9 +251,13 @@
   }
   // 按序号补发某会话 afterSeq 之后的消息;同一会话同时只发一个请求
   var syncing = {};
+  function clearSyncing() {
+    Object.keys(syncing).forEach(function (id) { clearTimeout(syncing[id].timer); });
+    syncing = {};
+  }
   function syncFrom(convId, afterSeq) {
     if (syncing[convId]) { return; }
-    if (send({ type: 'sync', convId: convId, afterSeq: afterSeq })) { syncing[convId] = true; }
+    if (send({ type: 'sync', convId: convId, afterSeq: afterSeq })) { syncing[convId] = { timer: null }; }
   }
   function upsertConv(c) {
     var old = S.convs[c.id];
@@ -267,6 +288,10 @@
   function onMsg(m) {
     var c = S.convs[m.convId];
     if (!c) { return; }
+    var atBottom = S.cur === m.convId && (vs.convId !== m.convId
+      || $('msgs').scrollHeight - $('msgs').scrollTop - $('msgs').clientHeight < 80);
+    var anchor = !atBottom && S.cur === m.convId && vs.top
+      ? captureAnchor(c, S.msgs[m.convId] || []) : null;
     // 序号出现空洞(例如漏推)时先补齐,再追加
     var prev = S.loaded[m.convId] ? syncCursor(m.convId) : 0;
     if (S.loaded[m.convId] && m.seq > prev + 1) { syncFrom(m.convId, prev); }
@@ -284,7 +309,7 @@
     }
     if (!mine && m.msgType !== 900) { notifyMsg(m, c); }
     if (S.typing[m.convId]) { clearTimeout(S.typing[m.convId].timer); delete S.typing[m.convId]; showTyping(); }
-    if (S.cur === m.convId) { renderMsgs(true); if (!document.hidden) { markRead(m.convId); } }
+    if (S.cur === m.convId) { renderMsgs(atBottom, { anchor: anchor }); if (!document.hidden) { markRead(m.convId); } }
     renderList(); updateTitle();
   }
   function onAck(m) {
@@ -342,14 +367,21 @@
     // 合并前先记录视口锚点,前插更早消息后据此保持位置
     var pre = null, pc = S.convs[m.convId];
     if (S.cur === m.convId && pc && vs.convId === m.convId && vs.top) { pre = captureAnchor(pc, S.msgs[m.convId] || []); }
+    var atBottom = S.cur === m.convId && (vs.convId !== m.convId
+      || box.scrollHeight - box.scrollTop - box.clientHeight < 80);
     merge(m.convId, m.msgs);
     if (!isSync) { S.hasMore[m.convId] = m.hasMore; }
     S.loaded[m.convId] = true;
     if (isSync && m.hasMore && m.msgs.length) {
-      send({ type: 'sync', convId: m.convId, afterSeq: m.msgs[m.msgs.length - 1].seq });
-    } else if (isSync) { delete syncing[m.convId]; }
+      if (syncing[m.convId]) { clearTimeout(syncing[m.convId].timer); }
+      delete syncing[m.convId];
+      syncFrom(m.convId, m.msgs[m.msgs.length - 1].seq);
+    } else if (isSync) {
+      if (syncing[m.convId]) { clearTimeout(syncing[m.convId].timer); }
+      delete syncing[m.convId];
+    }
     if (S.cur !== m.convId) { return; }
-    renderMsgs(first || isSync, { anchor: pre });
+    renderMsgs(first || atBottom, { anchor: pre });
     tryJump();
   }
 
@@ -1616,7 +1648,8 @@
     });
     delete S.convs[id]; delete S.msgs[id]; delete S.loaded[id]; delete S.members[id];
     delete S.reads[id]; delete S.readMembers[id]; delete S.hasMore[id]; delete S.vh[id];
-    delete S.reported[id]; delete syncing[id];
+    delete S.reported[id];
+    if (syncing[id]) { clearTimeout(syncing[id].timer); delete syncing[id]; }
     if (sessionStorage.getItem('curConv') === String(id)) { sessionStorage.removeItem('curConv'); }
     if (S.cur === id) {
       S.cur = null; closeGroupPanel();
