@@ -76,6 +76,7 @@
     clearTimeout(readTimer);
     Object.keys(S.pending).forEach(function (key) { clearTimeout(S.pending[key].timer); });
     clearSyncing();
+    clearRetryTimers();
     sessionStorage.removeItem('token');
     sessionStorage.removeItem('curConv');
     S.token = null; S.me = null; S.cur = null; S.pending = {}; S.reply = null;
@@ -161,6 +162,40 @@
   }
   function onError(m) {
     if (m.ref === 'auth') { toast(m.message); logout(); return; }
+    if (m.code === 'rate_limited' && m.convId && m.ref === 'read') {
+      var rejectedSeq = Number(m.seq);
+      if (!S.convs[m.convId] || !rejectedSeq) { return; }
+      if (S.reads[m.convId] && (S.reads[m.convId][S.me.id] || 0) >= rejectedSeq) { return; }
+      S.reported[m.convId] = Math.min(S.reported[m.convId] || 0, rejectedSeq - 1);
+      if (!readRetries[m.convId]) {
+        readRetries[m.convId] = setTimeout(function () {
+          delete readRetries[m.convId];
+          var c = S.convs[m.convId];
+          if (c) {
+            var seq = Math.max(rejectedSeq, c.lastReadSeq);
+            if (send({ type: 'read', convId: c.id, seq: seq })) {
+              S.reported[m.convId] = Math.max(S.reported[m.convId] || 0, seq);
+            }
+          }
+        }, 5500 + Math.random() * 1000);
+      }
+      return;
+    }
+    if (m.code === 'rate_limited' && m.convId && m.ref === 'history' && S.cur === m.convId) {
+      var beforeSeq = Number(m.beforeSeq) || 0;
+      if (!historyRetries[m.convId]) {
+        historyRetries[m.convId] = setTimeout(function () {
+          delete historyRetries[m.convId];
+          var list = S.msgs[m.convId] || [];
+          var first = list.filter(function (item) { return item.seq; })[0];
+          if (S.cur === m.convId && (beforeSeq === 0
+              ? !S.loaded[m.convId] : S.hasMore[m.convId] && first && first.seq === beforeSeq)) {
+            send({ type: 'history', convId: m.convId, beforeSeq: beforeSeq });
+          }
+        }, 5500 + Math.random() * 1000);
+      }
+      return;
+    }
     if (m.ref === 'sync' && m.convId) {
       var state = syncing[m.convId];
       if (state) {
@@ -189,6 +224,7 @@
     a.textContent = m.me.name.charAt(0).toUpperCase(); a.style.background = colorOf(m.me.name);
     var convs = {};
     m.convs.forEach(function (c) { convs[c.id] = c; });
+    var previousReported = S.reported;
     S.convs = convs; S.reported = {}; S.readMembers = {}; S.members = {};
     m.convs.forEach(function (c) { S.reported[c.id] = c.lastReadSeq; });
     Object.keys(S.pending).forEach(function (key) {
@@ -206,8 +242,17 @@
       $('infoBtn').classList.add('hidden');
       closeGroupPanel(); syncPane();
     }
-    renderList();
     send({ type: 'users' });
+    clearRetryTimers();
+    m.convs.forEach(function (c) {
+      var seq = Math.min(previousReported[c.id] || 0, c.maxSeq);
+      if (seq > c.lastReadSeq && send({ type: 'read', convId: c.id, seq: seq })) {
+        S.reported[c.id] = seq;
+        c.lastReadSeq = seq;
+        c.unread = Math.max(0, c.maxSeq - seq);
+      }
+    });
+    renderList(); updateTitle();
     // 重连后补齐所有已加载会话在断线期间错过的消息(当前会话在下方单独处理)
     clearSyncing();
     Object.keys(S.convs).forEach(function (k) {
@@ -251,6 +296,12 @@
   }
   // 按序号补发某会话 afterSeq 之后的消息;同一会话同时只发一个请求
   var syncing = {};
+  var readRetries = {}, historyRetries = {};
+  function clearRetryTimers() {
+    Object.keys(readRetries).forEach(function (id) { clearTimeout(readRetries[id]); });
+    Object.keys(historyRetries).forEach(function (id) { clearTimeout(historyRetries[id]); });
+    readRetries = {}; historyRetries = {};
+  }
   function clearSyncing() {
     Object.keys(syncing).forEach(function (id) { clearTimeout(syncing[id].timer); });
     syncing = {};
@@ -296,8 +347,10 @@
     var prev = S.loaded[m.convId] ? syncCursor(m.convId) : 0;
     if (S.loaded[m.convId] && m.seq > prev + 1) { syncFrom(m.convId, prev); }
     merge(m.convId, [m]);
+    if (m.seq >= c.maxSeq) {
+      c.last = m; c.lastMsgAt = m.createdAt;
+    }
     c.maxSeq = Math.max(c.maxSeq, m.seq);
-    c.last = m; c.lastMsgAt = m.createdAt;
     var mine = m.senderId === S.me.id;
     if (mine) { c.lastReadSeq = Math.max(c.lastReadSeq, m.seq); }
     else if (m.msgType === 900 && c.lastReadSeq === m.seq - 1) { c.lastReadSeq = m.seq; }
@@ -337,6 +390,10 @@
     if (m.userId === S.me.id && c) {
       // 自己的另一台设备已读:同步清除红点
       c.lastReadSeq = Math.max(c.lastReadSeq, m.seq);
+      S.reported[m.convId] = Math.max(S.reported[m.convId] || 0, m.seq);
+      if (readRetries[m.convId] && m.seq >= c.lastReadSeq) {
+        clearTimeout(readRetries[m.convId]); delete readRetries[m.convId];
+      }
       c.unread = Math.max(0, c.maxSeq - c.lastReadSeq);
       renderList(); updateTitle();
     }
@@ -352,6 +409,9 @@
     S.readMembers[convId] = members;
   }
   function onHistory(m, isSync) {
+    if (!isSync && historyRetries[m.convId]) {
+      clearTimeout(historyRetries[m.convId]); delete historyRetries[m.convId];
+    }
     var members = S.readMembers[m.convId], reads = m.reads;
     if (members) {
       var filtered = {};
@@ -394,9 +454,10 @@
     readTimer = setTimeout(function () {
       var cc = S.convs[convId];
       if (!cc || cc.maxSeq <= (S.reported[convId] || 0)) { return; }
-      S.reported[convId] = cc.maxSeq; cc.lastReadSeq = cc.maxSeq; cc.unread = 0;
-      send({ type: 'read', convId: convId, seq: cc.maxSeq });
-      renderList(); updateTitle();
+      if (send({ type: 'read', convId: convId, seq: cc.maxSeq })) {
+        S.reported[convId] = cc.maxSeq; cc.lastReadSeq = cc.maxSeq; cc.unread = 0;
+        renderList(); updateTitle();
+      }
     }, 300);
   }
   document.addEventListener('visibilitychange', function () { if (!document.hidden && S.cur) { markRead(S.cur); } });
@@ -1649,6 +1710,8 @@
     delete S.convs[id]; delete S.msgs[id]; delete S.loaded[id]; delete S.members[id];
     delete S.reads[id]; delete S.readMembers[id]; delete S.hasMore[id]; delete S.vh[id];
     delete S.reported[id];
+    if (readRetries[id]) { clearTimeout(readRetries[id]); delete readRetries[id]; }
+    if (historyRetries[id]) { clearTimeout(historyRetries[id]); delete historyRetries[id]; }
     if (syncing[id]) { clearTimeout(syncing[id].timer); delete syncing[id]; }
     if (sessionStorage.getItem('curConv') === String(id)) { sessionStorage.removeItem('curConv'); }
     if (S.cur === id) {

@@ -50,6 +50,7 @@ function client(token) {
   await cb.wait(m => m.type === 'msg' && m.msg.clientMsgId === 'c2');
   const dl = await fetch(base + '/api/files/' + uj.fileId + '?token=' + tb); const body = await dl.text();
   assert(dl.ok && body === 'file-body', 'bob downloads file');
+  assert(dl.headers.get('cache-control') === 'no-store', 'authenticated downloads are not cached');
   ca.send({ type: 'recall', convId: conv, seq: 1 });
   const op = await cb.wait(m => m.type === 'msg_op'); assert(op.msg.status === 1, 'recall delivered');
   cb.send({ type: 'recall', convId: conv, seq: 2 });
@@ -136,5 +137,13 @@ function client(token) {
   const limited = await freshClient.wait(m => m.type === 'error' && m.ref === 'sync');
   assert(limited.code === 'rate_limited' && limited.convId === conv,
     'rate-limited sync identifies the conversation for retry');
+  freshClient.send({ type: 'read', convId: conv, seq: 2 });
+  const limitedRead = await freshClient.wait(m => m.type === 'error' && m.ref === 'read');
+  assert(limitedRead.code === 'rate_limited' && limitedRead.convId === conv && limitedRead.seq === 2,
+    'rate-limited read identifies its conversation and cursor');
+  freshClient.send({ type: 'history', convId: conv, beforeSeq: 2 });
+  const limitedHistory = await freshClient.wait(m => m.type === 'error' && m.ref === 'history');
+  assert(limitedHistory.code === 'rate_limited' && limitedHistory.convId === conv && limitedHistory.beforeSeq === 2,
+    'rate-limited history identifies the conversation and page cursor for retry');
   console.log('ALL PASSED'); process.exit(0);
 })().catch(e => { console.error('ERROR', e); process.exit(1); });

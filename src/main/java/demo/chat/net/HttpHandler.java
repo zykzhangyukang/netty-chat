@@ -243,7 +243,7 @@ final class HttpHandler extends SimpleChannelInboundHandler<FullHttpRequest> {
         boolean inline = IMAGE_MIME.contains(f.mime) || AUDIO_MIME.contains(f.mime);
         String disposition = (inline ? "inline" : "attachment") + "; filename*=UTF-8''" + encode(f.name);
         respond(ctx, req, HttpResponseStatus.OK, f.mime, chat.fileBytes(f), new String[] {
-            "Content-Disposition", disposition, "Cache-Control", "private, max-age=3600"});
+            "Content-Disposition", disposition, "Cache-Control", "no-store"});
     }
 
     private ChatUser currentUser(FullHttpRequest req, QueryStringDecoder qs) {

@@ -123,6 +123,8 @@ final class WsHandler extends SimpleChannelInboundHandler<TextWebSocketFrame> {
             err.addProperty("code", "rate_limited");
             copy(req, err, "convId");
             copy(req, err, "clientMsgId");
+            copy(req, err, "seq");
+            copy(req, err, "beforeSeq");
             reply(ctx, err);
             return;
         }
