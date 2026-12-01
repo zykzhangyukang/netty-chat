@@ -20,7 +20,7 @@ public final class FileHandler implements MessageTypeHandler {
 
     @Override
     public JsonObject validate(JsonObject payload, SendContext ctx) {
-        FileMeta f = ctx.ownedFile(Payloads.str(payload, "fileId"));
+        FileMeta f = ctx.readableFile(Payloads.str(payload, "fileId"));
         if (f == null) {
             throw new BizException("文件不存在");
         }

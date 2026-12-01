@@ -31,6 +31,7 @@ public final class TokenStore {
     }
 
     private final Map<String, Entry> cache = new ConcurrentHashMap<String, Entry>();
+    private final Object[] tokenLocks = new Object[64];
     private final SecureRandom random = new SecureRandom();
     private final Db db;
     private final long ttlMs;
@@ -38,6 +39,13 @@ public final class TokenStore {
     public TokenStore(Db db, long ttlMs) {
         this.db = db;
         this.ttlMs = ttlMs;
+        for (int i = 0; i < tokenLocks.length; i++) {
+            tokenLocks[i] = new Object();
+        }
+    }
+
+    private Object lockFor(String hash) {
+        return tokenLocks[(hash.hashCode() & Integer.MAX_VALUE) % tokenLocks.length];
     }
 
     public String issue(Principal p) {
@@ -61,22 +69,24 @@ public final class TokenStore {
             return null;
         }
         final String hash = sha256(token);
-        Entry e = cache.get(hash);
-        if (e == null) {
-            TokenMapper.TokenRow row = db.read(s -> s.getMapper(TokenMapper.class).find(hash));
-            if (row == null) {
+        synchronized (lockFor(hash)) {
+            Entry e = cache.get(hash);
+            if (e == null) {
+                TokenMapper.TokenRow row = db.read(s -> s.getMapper(TokenMapper.class).find(hash));
+                if (row == null) {
+                    return null;
+                }
+                e = new Entry(new Principal(row.externalId, row.name, row.avatar), row.expireAt);
+                cache.put(hash, e);
+                LOG.debug("token loaded from db: user={}", row.externalId);
+            }
+            if (e.expireAt < System.currentTimeMillis()) {
+                cache.remove(hash);
+                db.write(s -> s.getMapper(TokenMapper.class).delete(hash));
                 return null;
             }
-            e = new Entry(new Principal(row.externalId, row.name, row.avatar), row.expireAt);
-            cache.put(hash, e);
-            LOG.debug("token loaded from db: user={}", row.externalId);
+            return e.principal;
         }
-        if (e.expireAt < System.currentTimeMillis()) {
-            cache.remove(hash);
-            db.write(s -> s.getMapper(TokenMapper.class).delete(hash));
-            return null;
-        }
-        return e.principal;
     }
 
     public void remove(String token) {
@@ -84,8 +94,10 @@ public final class TokenStore {
             return;
         }
         final String hash = sha256(token);
-        cache.remove(hash);
-        db.write(s -> s.getMapper(TokenMapper.class).delete(hash));
+        synchronized (lockFor(hash)) {
+            db.write(s -> s.getMapper(TokenMapper.class).delete(hash));
+            cache.remove(hash);
+        }
     }
 
     /** 清理过期条目,由定时任务调用。 */

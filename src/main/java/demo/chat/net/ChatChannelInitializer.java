@@ -16,7 +16,7 @@ import io.netty.handler.timeout.IdleStateHandler;
 import io.netty.util.concurrent.EventExecutorGroup;
 
 public final class ChatChannelInitializer extends ChannelInitializer<SocketChannel> {
-    private static final int MAX_WS_FRAME = 64 * 1024;
+    private static final int MAX_WS_FRAME = 512 * 1024;
 
     private final EventExecutorGroup biz;
     private final AuthProvider auth;

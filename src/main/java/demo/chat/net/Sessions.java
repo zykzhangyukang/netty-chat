@@ -16,25 +16,18 @@ public final class Sessions {
     private final Map<Long, Set<Channel>> online = new ConcurrentHashMap<Long, Set<Channel>>();
 
     void add(long userId, Channel ch) {
-        Set<Channel> set = online.get(userId);
-        if (set == null) {
-            Set<Channel> fresh = ConcurrentHashMap.newKeySet();
-            set = online.putIfAbsent(userId, fresh);
-            if (set == null) {
-                set = fresh;
-            }
-        }
-        set.add(ch);
+        online.compute(userId, (id, set) -> {
+            if (set == null) { set = ConcurrentHashMap.newKeySet(); }
+            set.add(ch);
+            return set;
+        });
     }
 
     void remove(long userId, Channel ch) {
-        Set<Channel> set = online.get(userId);
-        if (set != null) {
+        online.computeIfPresent(userId, (id, set) -> {
             set.remove(ch);
-            if (set.isEmpty()) {
-                online.remove(userId, set);
-            }
-        }
+            return set.isEmpty() ? null : set;
+        });
     }
 
     public boolean isOnline(long userId) {

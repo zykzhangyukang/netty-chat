@@ -127,6 +127,11 @@ public interface ChatMapper {
     @SelectKey(statement = "SELECT last_insert_rowid()", keyProperty = "id", before = false, resultType = long.class)
     int insertMsg(Msg m);
 
+    @Insert("INSERT OR IGNORE INTO message_file(message_id, file_id, conv_id) "
+            + "VALUES(#{messageId}, #{fileId}, #{convId})")
+    int insertMessageFile(@Param("messageId") long messageId, @Param("fileId") String fileId,
+                          @Param("convId") long convId);
+
     @Insert("INSERT INTO message_fts(rowid, text, conv_id) VALUES(#{id}, #{text}, #{convId})")
     int insertFts(@Param("id") long id, @Param("text") String text, @Param("convId") long convId);
 
@@ -185,10 +190,11 @@ public interface ChatMapper {
     @Select("SELECT * FROM file_meta WHERE id = #{id}")
     FileMeta findFile(@Param("id") String id);
 
-    /** 用户所在的会话中,是否有图片或文件消息引用了该文件。 */
-    @Select("SELECT COUNT(*) FROM message m JOIN conv_member cm ON cm.conv_id = m.conv_id "
-            + "WHERE cm.user_id = #{userId} AND m.type IN (2, 3, 4, 5) AND m.status = 0 "
-            + "AND m.payload LIKE '%' || #{fileId} || '%'")
+    /** 仅已发送且未撤回的结构化引用能授权下载。 */
+    @Select("SELECT COUNT(*) FROM message_file f "
+            + "JOIN conv_member cm ON cm.conv_id = f.conv_id AND cm.user_id = #{userId} "
+            + "JOIN message m ON m.id = f.message_id AND m.status = 0 "
+            + "WHERE f.file_id = #{fileId}")
     int countFileAccess(@Param("userId") long userId, @Param("fileId") String fileId);
 
     @Select("SELECT last_read_seq FROM conv_member WHERE conv_id = #{convId} AND user_id = #{userId}")

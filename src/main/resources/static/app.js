@@ -5,7 +5,7 @@
   var S = {
     token: sessionStorage.getItem('token'), me: null, ws: null, retry: 0, pingTimer: null, closing: false,
     convs: {}, cur: null, msgs: {}, reads: {}, hasMore: {}, users: [], tab: 'convs',
-    pending: {}, reply: null, loaded: {}, reported: {}
+    pending: {}, reply: null, loaded: {}, reported: {}, readMembers: {}
     , members: {}
   };
   var RECALL_MS = 2 * 60 * 1000;
@@ -75,7 +75,7 @@
     clearInterval(S.pingTimer);
     sessionStorage.removeItem('token');
     sessionStorage.removeItem('curConv');
-    S.token = null; S.cur = null; S.convs = {}; S.msgs = {}; S.reads = {}; S.loaded = {}; S.hasMore = {}; S.vh = {};
+    S.token = null; S.cur = null; S.convs = {}; S.msgs = {}; S.reads = {}; S.readMembers = {}; S.loaded = {}; S.hasMore = {}; S.vh = {};
     document.title = 'Netty Chat';
     S.card = null; S.q = ''; S.rawQ = ''; $('search').value = '';
     $('app').classList.remove('in-chat'); $('app').classList.remove('in-card');
@@ -137,7 +137,12 @@
       case 'receipt': onReceipt(m); break;
       case 'history': onHistory(m, false); break;
       case 'sync': onHistory(m, true); break;
-      case 'conv': upsertConv(m.conv); renderList(); onConvChanged(m.conv.id); break;
+      case 'conv':
+        upsertConv(m.conv);
+        if (m.reads) { replaceReads(m.conv.id, m.reads); }
+        renderList(); onConvChanged(m.conv.id);
+        if (S.cur === m.conv.id && m.reads) { renderMsgs(false); }
+        break;
       case 'conv_removed': onConvRemoved(m.convId); break;
       case 'notice_history': showNoticeHistory(m); break;
       case 'group_members': S.members[m.convId] = m.members; if (S.cur === m.convId) { renderGroupPanel(); } break;
@@ -163,7 +168,8 @@
     a.textContent = m.me.name.charAt(0).toUpperCase(); a.style.background = colorOf(m.me.name);
     var convs = {};
     m.convs.forEach(function (c) { convs[c.id] = c; });
-    S.convs = convs; S.reported = {}; m.convs.forEach(function (c) { S.reported[c.id] = c.lastReadSeq; });
+    S.convs = convs; S.reported = {}; S.readMembers = {}; S.members = {};
+    m.convs.forEach(function (c) { S.reported[c.id] = c.lastReadSeq; });
     renderList();
     send({ type: 'users' });
     // 重连后补齐所有已加载会话在断线期间错过的消息(当前会话在下方单独处理)
@@ -263,6 +269,7 @@
     renderList();
   }
   function onReceipt(m) {
+    if (S.readMembers[m.convId] && !S.readMembers[m.convId][m.userId]) { return; }
     var r = S.reads[m.convId] || (S.reads[m.convId] = {});
     r[m.userId] = Math.max(r[m.userId] || 0, m.seq);
     var c = S.convs[m.convId];
@@ -274,9 +281,25 @@
     }
     if (S.cur === m.convId) { renderMsgs(false); }
   }
+  function replaceReads(convId, reads) {
+    var prev = S.reads[convId] || {}, next = {}, members = {};
+    Object.keys(reads).forEach(function (id) {
+      members[id] = true;
+      next[id] = Math.max(prev[id] || 0, reads[id]);
+    });
+    S.reads[convId] = next;
+    S.readMembers[convId] = members;
+  }
   function onHistory(m, isSync) {
-    var r = S.reads[m.convId] || (S.reads[m.convId] = {});
-    Object.keys(m.reads).forEach(function (k) { r[k] = Math.max(r[k] || 0, m.reads[k]); });
+    var members = S.readMembers[m.convId], reads = m.reads;
+    if (members) {
+      var filtered = {};
+      Object.keys(members).forEach(function (id) {
+        filtered[id] = Math.max((S.reads[m.convId] || {})[id] || 0, reads[id] || 0);
+      });
+      reads = filtered;
+    }
+    replaceReads(m.convId, reads);
     var first = !S.loaded[m.convId];
     olderAt = 0;
     var box = $('msgs'), prevH = box.scrollHeight;
@@ -1370,14 +1393,7 @@
     return {
       title: title,
       items: list.map(function (m) {
-        var p = m.payload || {};
-        var it = { senderName: m.senderName, time: m.createdAt, msgType: m.msgType };
-        if (m.msgType === 1) { it.text = p.text; }
-        else {
-          it.fileId = p.fileId; it.name = p.name; it.size = p.size;
-          if (m.msgType === 2) { it.width = p.width; it.height = p.height; }
-        }
-        return it;
+        return { convId: m.convId, seq: m.seq };
       })
     };
   }
@@ -1549,16 +1565,18 @@
   function groupOp(obj) { obj.convId = S.cur; send(obj); }
   function closeGroupPanel() { $('groupPanel').classList.add('hidden'); }
   function onConvChanged(id) {
+    if (S.convs[id].convType === 2) { delete S.members[id]; }
     if (S.cur !== id) { return; }
     $('chatTitle').textContent = convName(S.convs[id]);
+    if (S.convs[id].convType === 2) { send({ type: 'group_members', convId: id }); }
     if (!$('groupPanel').classList.contains('hidden')) {
-      send({ type: 'group_members', convId: id });
       renderGroupPanel();
     }
   }
   function onConvRemoved(id) {
     var name = S.convs[id] ? convName(S.convs[id]) : '该群聊';
     delete S.convs[id]; delete S.msgs[id]; delete S.loaded[id]; delete S.members[id];
+    delete S.reads[id]; delete S.readMembers[id];
     if (S.cur === id) {
       S.cur = null; closeGroupPanel();
       $('composer').classList.add('hidden');

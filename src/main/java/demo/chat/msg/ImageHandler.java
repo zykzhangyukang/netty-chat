@@ -20,7 +20,7 @@ public final class ImageHandler implements MessageTypeHandler {
 
     @Override
     public JsonObject validate(JsonObject payload, SendContext ctx) {
-        FileMeta f = ctx.ownedFile(Payloads.str(payload, "fileId"));
+        FileMeta f = ctx.readableFile(Payloads.str(payload, "fileId"));
         if (f == null || !f.mime.startsWith("image/")) {
             throw new BizException("图片不存在或类型不正确");
         }

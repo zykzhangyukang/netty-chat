@@ -1,13 +1,17 @@
 package demo.chat;
 
 import com.google.gson.JsonObject;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonParser;
 import demo.chat.auth.Principal;
 import demo.chat.dao.Db;
 import demo.chat.msg.MessageTypeRegistry;
 import demo.chat.service.BizException;
 import demo.chat.service.ChatService;
+import demo.chat.service.GroupService;
 import demo.chat.service.LocalFileStorage;
 import demo.chat.service.MessageService;
+import demo.chat.model.FileMeta;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
@@ -149,5 +153,136 @@ public class MessageServiceTest {
     @Test(expected = BizException.class)
     public void nonMemberCannotReadHistory() {
         msgs.history(carol, conv, 0, 20);
+    }
+
+    @Test
+    public void filenameContainingForeignFileIdDoesNotGrantAccess() {
+        FileMeta secret = chat.saveFile(alice, "secret.txt", "application/octet-stream", new byte[] {1});
+        FileMeta bait = chat.saveFile(carol, secret.id + ".txt", "application/octet-stream", new byte[] {2});
+        long ownConv = chat.openSingle(carol, alice);
+        // A user-controlled filename must not grant access to a different file.
+        JsonObject p = new JsonObject();
+        p.addProperty("fileId", bait.id);
+        msgs.send(carol, ownConv, "bait", 3, p, null, null);
+        assertFalse(chat.canReadFile(carol, secret));
+        assertTrue(chat.canReadFile(alice, bait));
+        p.addProperty("fileId", secret.id);
+        msgs.send(alice, ownConv, "real", 3, p, null, null);
+        assertTrue(chat.canReadFile(carol, secret));
+        msgs.recall(alice, ownConv, 2);
+        assertFalse(chat.canReadFile(carol, secret));
+    }
+
+    private JsonObject mergedItem(long sourceConv, long seq) {
+        JsonObject item = new JsonObject();
+        item.addProperty("convId", sourceConv);
+        item.addProperty("seq", seq);
+        item.addProperty("senderName", "forged");
+        item.addProperty("text", "forged text");
+        return item;
+    }
+
+    private JsonObject merged(long sourceConv, long seq) {
+        JsonObject p = new JsonObject();
+        JsonArray items = new JsonArray();
+        items.add(mergedItem(sourceConv, seq));
+        p.add("items", items);
+        return p;
+    }
+
+    @Test
+    public void mergedForwardUsesOriginalMessageNotClientClaims() {
+        text(alice, "original", "real text");
+        long group = chat.createGroup(bob, "g", Collections.singletonList(carol));
+        MessageService.SendResult sent = msgs.send(bob, group, "forward", 4, merged(conv, 1), null, null);
+        JsonObject p = new JsonParser().parse(sent.msg.payload).getAsJsonObject();
+        JsonObject item = p.getAsJsonArray("items").get(0).getAsJsonObject();
+        assertEquals("alice", item.get("senderName").getAsString());
+        assertEquals("real text", item.get("text").getAsString());
+        assertEquals(1, item.get("msgType").getAsInt());
+    }
+
+    @Test(expected = BizException.class)
+    public void cannotMergeForwardFromForeignConversation() {
+        text(alice, "original", "private");
+        msgs.send(carol, chat.createGroup(carol, "g", Collections.singletonList(bob)),
+                "forged", 4, merged(conv, 1), null, null);
+    }
+
+    @Test(expected = BizException.class)
+    public void cannotMergeForwardRecalledMessage() {
+        text(alice, "original", "private");
+        msgs.recall(alice, conv, 1);
+        msgs.send(bob, conv, "forged", 4, merged(conv, 1), null, null);
+    }
+
+    @Test
+    public void mergedForwardFilesAreIndexedForRecipients() {
+        FileMeta f = chat.saveFile(alice, "f.txt", "application/octet-stream", new byte[] {1});
+        JsonObject p = new JsonObject();
+        p.addProperty("fileId", f.id);
+        msgs.send(alice, conv, "f", 3, p, null, null);
+        long group = chat.createGroup(bob, "g", Collections.singletonList(carol));
+        assertFalse(chat.canReadFile(carol, f));
+        msgs.send(bob, group, "forward", 4, merged(conv, 1), null, null);
+        assertTrue(chat.canReadFile(carol, f));
+    }
+
+    @Test
+    public void recipientCanForwardReceivedFileAndImage() {
+        FileMeta file = chat.saveFile(alice, "report.txt", "application/octet-stream", new byte[] {1});
+        FileMeta image = chat.saveFile(alice, "photo.png", "image/png", new byte[] {2});
+        JsonObject filePayload = new JsonObject();
+        filePayload.addProperty("fileId", file.id);
+        JsonObject imagePayload = new JsonObject();
+        imagePayload.addProperty("fileId", image.id);
+        msgs.send(alice, conv, "file", 3, filePayload, null, null);
+        msgs.send(alice, conv, "image", 2, imagePayload, null, null);
+        long group = chat.createGroup(bob, "g", Collections.singletonList(carol));
+        msgs.send(bob, group, "file-forward", 3, filePayload, null, null);
+        msgs.send(bob, group, "image-forward", 2, imagePayload, null, null);
+        assertTrue(chat.canReadFile(carol, file));
+        assertTrue(chat.canReadFile(carol, image));
+    }
+
+    @Test(expected = BizException.class)
+    public void unrelatedUserCannotForwardFile() {
+        FileMeta file = chat.saveFile(alice, "private.txt", "application/octet-stream", new byte[] {1});
+        JsonObject p = new JsonObject();
+        p.addProperty("fileId", file.id);
+        msgs.send(carol, chat.createGroup(carol, "g", Collections.singletonList(bob)),
+                "unauthorized", 3, p, null, null);
+    }
+
+    @Test
+    public void oldMessagesAreIndexedWhenSchemaIsUpgraded() {
+        FileMeta f = chat.saveFile(alice, "old.txt", "application/octet-stream", new byte[] {1});
+        JsonObject p = new JsonObject();
+        p.addProperty("fileId", f.id);
+        msgs.send(alice, conv, "old", 3, p, null, null);
+        db.write(s -> {
+            try (java.sql.Statement st = s.getConnection().createStatement()) {
+                st.execute("DROP TABLE message_file");
+                st.execute("DROP TABLE schema_migration");
+            } catch (Exception e) { throw new RuntimeException(e); }
+            return null;
+        });
+        Db upgraded = new Db(new File(dir, "t.db").getPath());
+        ChatService restored = new ChatService(upgraded, new LocalFileStorage(new File(dir, "files").getPath()));
+        assertTrue(restored.canReadFile(bob, f));
+        // Opening the database again must not duplicate existing references.
+        Db reopened = new Db(new File(dir, "t.db").getPath());
+        assertTrue(new ChatService(reopened, new LocalFileStorage(new File(dir, "files").getPath()))
+                .canReadFile(bob, f));
+    }
+
+    @Test
+    public void groupReadStatesReflectCurrentMembers() {
+        long group = chat.createGroup(alice, "g", Collections.singletonList(bob));
+        GroupService groups = new GroupService(db);
+        groups.add(alice, group, Collections.singletonList(carol));
+        assertEquals(3, msgs.readStates(alice, group).size());
+        groups.kick(alice, group, carol);
+        assertEquals(2, msgs.readStates(alice, group).size());
     }
 }

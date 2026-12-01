@@ -88,6 +88,7 @@ function client(token) {
   await expectErr(ca, { type: 'group_notice', convId: G, text: 'x' }, 'non-owner cannot set notice');
   await op2(cb, { type: 'group_add', convId: G, userIds: [ic.me.id] });
   const added = await cc.wait(m => m.type === 'conv' && m.conv.id === G); assert(added.conv.ownerId === ib.me.id, 'invited user gets conv with owner');
+  assert(Object.keys(added.reads).length === 3, 'added member included in read counters');
   await cc.wait(m => m.type === 'msg' && m.msg.convId === G && m.msg.msgType === 900);
   assert((await ca.wait(m => m.type === 'msg' && m.msg.msgType === 900 && /加入/.test(m.msg.payload.text))).msg, 'members see join system msg');
   await expectErr(cb, { type: 'group_add', convId: G, userIds: [ic.me.id] }, 'adding existing member rejected');
@@ -95,6 +96,9 @@ function client(token) {
   assert((await ca.wait(m => m.type === 'group_members')).members.length === 3, 'member list has 3');
   await op2(cb, { type: 'group_kick', convId: G, userId: ic.me.id });
   await cc.wait(m => m.type === 'conv_removed' && m.convId === G); assert(true, 'kicked user gets conv_removed');
+  const afterKick = ca.got.filter(m => m.type === 'conv' && m.conv.id === G).slice(-1)[0];
+  assert(afterKick && Object.keys(afterKick.reads).length === 2 && !afterKick.reads[ic.me.id],
+    'kicked member removed from read counters');
   await expectErr(cc, { type: 'send', convId: G, clientMsgId: 'k1', msgType: 1, payload: { text: 'hi' } }, 'kicked user cannot send');
   assert((await sr(cc, '项目进度' + tag)).msgs.length === 0, 'kicked user cannot search group history');
   await expectErr(cb, { type: 'group_quit', convId: G }, 'owner must transfer before quit');

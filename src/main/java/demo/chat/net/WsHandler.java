@@ -443,9 +443,16 @@ final class WsHandler extends SimpleChannelInboundHandler<TextWebSocketFrame> {
 
     /** 把会话信息(按每个成员各自的已读游标)推给所有成员。 */
     private void pushConv(long convId, List<Long> members) {
+        List<ReadState> states = members.isEmpty() ? java.util.Collections.<ReadState>emptyList()
+                : msgs.readStates(members.get(0), convId);
+        JsonObject reads = new JsonObject();
+        for (ReadState rs : states) {
+            reads.addProperty(String.valueOf(rs.userId), rs.lastReadSeq);
+        }
         for (Long uid : members) {
             JsonObject o = Json.obj("conv");
             o.add("conv", Json.conv(chat.convItem(convId, uid)));
+            o.add("reads", reads);
             sessions.push(uid, o);
         }
     }

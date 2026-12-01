@@ -3,15 +3,16 @@ package demo.chat.msg;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 
 import demo.chat.model.FileMeta;
+import demo.chat.model.Msg;
 import demo.chat.service.BizException;
 
-/** 合并转发的聊天记录。条目只允许文本、图片、文件,文件需发送者有权读取。 */
+/** 合并转发的聊天记录。客户端仅提交消息坐标,服务端校验并复制原消息。 */
 public final class MergedHandler implements MessageTypeHandler {
     public static final int TYPE = 4;
     private static final int MAX_ITEMS = 30;
-    private static final int MAX_TEXT = 2000;
 
     @Override
     public int type() {
@@ -48,19 +49,22 @@ public final class MergedHandler implements MessageTypeHandler {
     }
 
     private JsonObject cleanItem(JsonObject src, SendContext ctx) {
-        int t = Payloads.num(src, "msgType", 0);
+        long sourceConvId = Payloads.lng(src, "convId", 0);
+        long seq = Payloads.lng(src, "seq", 0);
+        Msg original = ctx.sourceMessage(sourceConvId, seq);
+        if (original == null || original.status == null || original.status != 0) {
+            throw new BizException("原消息不存在或无权转发");
+        }
+        int t = original.type;
+        JsonObject p = new JsonParser().parse(original.payload).getAsJsonObject();
         JsonObject o = new JsonObject();
-        o.addProperty("senderName", Payloads.clip(Payloads.str(src, "senderName"), 40));
-        o.addProperty("time", Math.max(0L, Payloads.lng(src, "time", 0)));
+        o.addProperty("senderName", Payloads.clip(original.senderName, 40));
+        o.addProperty("time", original.createdAt);
         o.addProperty("msgType", t);
         if (t == TextHandler.TYPE) {
-            String text = Payloads.str(src, "text");
-            if (text == null || text.trim().isEmpty() || text.length() > MAX_TEXT) {
-                throw new BizException("聊天记录文本不合法");
-            }
-            o.addProperty("text", text);
+            o.addProperty("text", Payloads.str(p, "text"));
         } else if (t == ImageHandler.TYPE || t == FileHandler.TYPE) {
-            FileMeta f = ctx.readableFile(Payloads.str(src, "fileId"));
+            FileMeta f = ctx.readableFile(Payloads.str(p, "fileId"));
             if (f == null || (t == ImageHandler.TYPE && !f.mime.startsWith("image/"))) {
                 throw new BizException("聊天记录中的文件不存在或无权访问");
             }
@@ -68,8 +72,8 @@ public final class MergedHandler implements MessageTypeHandler {
             o.addProperty("name", f.name);
             o.addProperty("size", f.size);
             if (t == ImageHandler.TYPE) {
-                o.addProperty("width", Math.max(0, Math.min(Payloads.num(src, "width", 0), 20000)));
-                o.addProperty("height", Math.max(0, Math.min(Payloads.num(src, "height", 0), 20000)));
+                o.addProperty("width", Payloads.num(p, "width", 0));
+                o.addProperty("height", Payloads.num(p, "height", 0));
             }
         } else {
             throw new BizException("聊天记录包含不支持的消息类型");

@@ -74,6 +74,27 @@ CREATE TABLE IF NOT EXISTS file_meta (
   created_at INTEGER NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS message_file (
+  message_id INTEGER NOT NULL,
+  file_id    TEXT NOT NULL,
+  conv_id    INTEGER NOT NULL,
+  PRIMARY KEY (message_id, file_id)
+);
+CREATE INDEX IF NOT EXISTS idx_message_file_file ON message_file(file_id, conv_id);
+CREATE TABLE IF NOT EXISTS schema_migration (name TEXT PRIMARY KEY);
+
+-- Upgrade existing installations: index only structured file references, never filenames or message text.
+INSERT OR IGNORE INTO message_file(message_id, file_id, conv_id)
+SELECT id, json_extract(payload, '$.fileId'), conv_id FROM message
+WHERE type IN (2, 3, 5) AND json_valid(payload) AND json_extract(payload, '$.fileId') IS NOT NULL
+AND NOT EXISTS (SELECT 1 FROM schema_migration WHERE name = 'message_file_v1');
+INSERT OR IGNORE INTO message_file(message_id, file_id, conv_id)
+SELECT m.id, json_extract(j.value, '$.fileId'), m.conv_id
+FROM message m, json_each(CASE WHEN json_valid(m.payload) THEN m.payload ELSE '{}' END, '$.items') j
+WHERE m.type = 4 AND json_extract(j.value, '$.fileId') IS NOT NULL
+AND NOT EXISTS (SELECT 1 FROM schema_migration WHERE name = 'message_file_v1');
+INSERT OR IGNORE INTO schema_migration(name) VALUES('message_file_v1');
+
 CREATE TABLE IF NOT EXISTS auth_token (
   token_hash  TEXT PRIMARY KEY,
   external_id TEXT NOT NULL,

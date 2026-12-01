@@ -7,6 +7,7 @@ import java.util.Set;
 import java.util.UUID;
 
 import com.google.gson.JsonObject;
+import com.google.gson.JsonElement;
 
 import demo.chat.dao.ChatMapper;
 import demo.chat.dao.Db;
@@ -17,6 +18,7 @@ import demo.chat.msg.MessageTypeHandler;
 import demo.chat.msg.MessageTypeRegistry;
 import demo.chat.msg.SendContext;
 import demo.chat.msg.SystemHandler;
+import demo.chat.msg.MergedHandler;
 
 /** 消息收发、历史、已读游标、撤回。所有方法同步执行,调用方须在业务线程池里调用。 */
 public final class MessageService {
@@ -87,12 +89,16 @@ public final class MessageService {
         if (h == null || !h.traits().clientSendable) {
             throw new BizException("不支持的消息类型");
         }
-        requireMember(userId, convId);
-        final JsonObject clean = h.validate(payload == null ? new JsonObject() : payload,
-                new SendContext(userId, convId, chat::fileMeta, chat::canReadFile));
-        final String summary = h.summary(clean);
         return db.write(s -> {
             ChatMapper m = s.getMapper(ChatMapper.class);
+            if (m.findMember(convId, userId) == null) {
+                throw new BizException("你不在该会话中");
+            }
+            final JsonObject clean = h.validate(payload == null ? new JsonObject() : payload,
+                    new SendContext(userId, convId, chat::fileMeta, chat::canReadFile,
+                            (sourceConvId, seq) -> m.findMember(sourceConvId, userId) == null
+                                    ? null : m.findMsg(sourceConvId, seq)));
+            final String summary = h.summary(clean);
             if (atAll) {
                 Conv c = m.findConv(convId);
                 if (c == null || c.type != Conv.GROUP || c.ownerId == null || c.ownerId != userId) {
@@ -170,6 +176,16 @@ public final class MessageService {
         msg.replyToSeq = replyToSeq;
         msg.createdAt = now;
         m.insertMsg(msg);
+        if (msg.type == 2 || msg.type == 3 || msg.type == 5) {
+            m.insertMessageFile(msg.id, clean.get("fileId").getAsString(), convId);
+        } else if (msg.type == MergedHandler.TYPE) {
+            for (JsonElement item : clean.getAsJsonArray("items")) {
+                JsonObject it = item.getAsJsonObject();
+                if (it.has("fileId")) {
+                    m.insertMessageFile(msg.id, it.get("fileId").getAsString(), convId);
+                }
+            }
+        }
         String searchText = h.searchText(clean);
         if (searchText != null && !searchText.isEmpty()) {
             m.insertFts(msg.id, searchText, convId);
@@ -220,6 +236,16 @@ public final class MessageService {
                 list = list.subList(0, MAX_SYNC);
             }
             return new HistoryResult(list, m.readStates(convId), more);
+        });
+    }
+
+    public List<ReadState> readStates(long userId, long convId) {
+        return db.read(s -> {
+            ChatMapper m = s.getMapper(ChatMapper.class);
+            if (m.findMember(convId, userId) == null) {
+                throw new BizException("你不在该会话中");
+            }
+            return m.readStates(convId);
         });
     }
 
