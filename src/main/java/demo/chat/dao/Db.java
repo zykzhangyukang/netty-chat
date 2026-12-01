@@ -58,6 +58,7 @@ public final class Db {
             addColumnIfMissing(c, "conv", "notice", "TEXT");
             addColumnIfMissing(c, "conv", "notice_at", "INTEGER");
             addColumnIfMissing(c, "conv_member", "pinned", "INTEGER NOT NULL DEFAULT 0");
+            addColumnIfMissing(c, "conv_member", "settings_version", "INTEGER NOT NULL DEFAULT 0");
             // 旧库只有"当前公告",补一条进历史表(仅对还没有历史的群执行)
             try (java.sql.Statement st = c.createStatement()) {
                 st.executeUpdate("INSERT INTO conv_notice(conv_id, author_id, content, created_at) "

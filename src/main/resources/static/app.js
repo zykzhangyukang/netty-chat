@@ -158,7 +158,15 @@
       case 'history': onHistory(m, false); break;
       case 'sync': onHistory(m, true); break;
       case 'conv':
-        if (m.preInit && S.convs[m.conv.id] && m.conv.maxSeq <= S.convs[m.conv.id].maxSeq) { break; }
+        if (m.preInit && S.convs[m.conv.id] && m.conv.maxSeq <= S.convs[m.conv.id].maxSeq) {
+          var current = S.convs[m.conv.id];
+          if ((m.conv.settingsVersion || 0) <= (current.settingsVersion || 0)) { break; }
+          current.muted = m.conv.muted;
+          current.pinned = m.conv.pinned;
+          current.settingsVersion = m.conv.settingsVersion;
+          renderList(); updateTitle();
+          break;
+        }
         upsertConv(m.conv);
         if (m.reads) { replaceReads(m.conv.id, m.reads); }
         renderList(); onConvChanged(m.conv.id);
@@ -272,7 +280,7 @@
     clearRetryTimers();
     clearSyncing();
     m.convs.forEach(function (c) {
-      var seq = Math.min(previousReported[c.id] || 0, c.maxSeq);
+      var seq = Math.min(previousReported[c.id] || 0, c.maxSeq, readableSeq(c.id));
       if (seq > c.lastReadSeq && send({ type: 'read', convId: c.id, seq: seq })) {
         S.reported[c.id] = seq;
         c.lastReadSeq = seq;
@@ -309,7 +317,8 @@
     if (S.cur && S.convs[S.cur]) {
       // 重连后补齐断线期间的消息
       var list = S.msgs[S.cur];
-      if (list && list.length) { syncFrom(S.cur, syncCursor(S.cur)); }
+      if (!S.loaded[S.cur]) { send({ type: 'history', convId: S.cur, beforeSeq: 0 }); }
+      else if (list && list.length) { syncFrom(S.cur, syncCursor(S.cur)); }
       else { send({ type: 'history', convId: S.cur, beforeSeq: 0 }); }
       markRead(S.cur);
     }
@@ -334,6 +343,9 @@
     while (seen[first + 1]) { first++; }
     return first;
   }
+  function readableSeq(convId) {
+    return S.loaded[convId] ? syncCursor(convId) : 0;
+  }
   // 按序号补发某会话 afterSeq 之后的消息;同一会话同时只发一个请求
   var syncing = {};
   var readRetries = {}, historyRetries = {};
@@ -352,6 +364,9 @@
   }
   function upsertConv(c) {
     var old = S.convs[c.id];
+    if (old && (old.settingsVersion || 0) > (c.settingsVersion || 0)) {
+      c.muted = old.muted; c.pinned = old.pinned; c.settingsVersion = old.settingsVersion;
+    }
     // 本地游标可能比服务端推送的更新(刚上报还没回执),取较大值
     if (old && old.lastReadSeq > c.lastReadSeq) { c.lastReadSeq = old.lastReadSeq; }
     c.unread = Math.max(0, c.maxSeq - c.lastReadSeq);
@@ -494,6 +509,10 @@
     }
     if (S.cur !== m.convId) { return; }
     renderMsgs(first || atBottom, { anchor: pre });
+    if (!isSync && pc && syncCursor(m.convId) < pc.maxSeq) {
+      syncFrom(m.convId, syncCursor(m.convId));
+    }
+    markRead(m.convId);
     tryJump();
   }
 
@@ -508,15 +527,17 @@
   }
   function markRead(convId) {
     var c = S.convs[convId];
-    if (!c || c.maxSeq <= (S.reported[convId] || 0)) { return; }
+    if (!c || document.hidden || readableSeq(convId) <= (S.reported[convId] || 0)) { return; }
     cancelReadTimer(convId);
     readTimers[convId] = setTimeout(function () {
       delete readTimers[convId];
-      if (S.cur !== convId) { return; }
+      if (S.cur !== convId || document.hidden) { return; }
       var cc = S.convs[convId];
-      if (!cc || cc.maxSeq <= (S.reported[convId] || 0)) { return; }
-      if (send({ type: 'read', convId: convId, seq: cc.maxSeq })) {
-        S.reported[convId] = cc.maxSeq; cc.lastReadSeq = cc.maxSeq; cc.unread = 0;
+      var seq = readableSeq(convId);
+      if (!cc || seq <= (S.reported[convId] || 0)) { return; }
+      if (send({ type: 'read', convId: convId, seq: seq })) {
+        S.reported[convId] = seq; cc.lastReadSeq = Math.max(cc.lastReadSeq, seq);
+        cc.unread = Math.max(0, cc.maxSeq - cc.lastReadSeq);
         renderList(); updateTitle();
       }
     }, 300);

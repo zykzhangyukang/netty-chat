@@ -84,7 +84,8 @@ public interface ChatMapper {
     int updateNotice(@Param("id") long id, @Param("notice") String notice, @Param("at") long at);
 
     String CONV_VIEW_SQL =
-            "SELECT c.id, c.type, c.max_seq, c.last_msg_at, m.last_read_seq, m.last_at_seq, m.muted, m.pinned, "
+            "SELECT c.id, c.type, c.max_seq, c.last_msg_at, m.last_read_seq, m.last_at_seq, "
+            + "m.muted, m.pinned, m.settings_version, "
             + "c.owner_id, c.single_key, c.notice, c.notice_at, "
             + "CASE WHEN c.type = 1 THEN pu.name ELSE c.name END AS name, "
             + "pm.user_id AS peer_id, pu.name AS peer_name "
@@ -99,10 +100,12 @@ public interface ChatMapper {
     ConvView getConvView(@Param("convId") long convId, @Param("userId") long userId);
 
     // ---------- 消息 ----------
-    @Update("UPDATE conv_member SET muted = #{v} WHERE conv_id = #{convId} AND user_id = #{userId}")
+    @Update("UPDATE conv_member SET muted = #{v}, settings_version = settings_version + 1 "
+            + "WHERE conv_id = #{convId} AND user_id = #{userId}")
     int setMuted(@Param("convId") long convId, @Param("userId") long userId, @Param("v") int v);
 
-    @Update("UPDATE conv_member SET pinned = #{v} WHERE conv_id = #{convId} AND user_id = #{userId}")
+    @Update("UPDATE conv_member SET pinned = #{v}, settings_version = settings_version + 1 "
+            + "WHERE conv_id = #{convId} AND user_id = #{userId}")
     int setPinned(@Param("convId") long convId, @Param("userId") long userId, @Param("v") int v);
 
     @Update("UPDATE conv SET max_seq = max_seq + 1, last_msg_at = #{now} WHERE id = #{convId}")

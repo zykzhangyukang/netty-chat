@@ -50,6 +50,7 @@ final class Json {
         o.addProperty("lastAtSeq", v.lastAtSeq);
         o.addProperty("muted", v.muted != null && v.muted == 1);
         o.addProperty("pinned", v.pinned != null && v.pinned == 1);
+        o.addProperty("settingsVersion", v.settingsVersion == null ? 0L : v.settingsVersion);
         o.addProperty("unread", Math.max(0, v.maxSeq - v.lastReadSeq));
         o.addProperty("lastMsgAt", v.lastMsgAt);
         if (v.type != null && v.type == 2) {

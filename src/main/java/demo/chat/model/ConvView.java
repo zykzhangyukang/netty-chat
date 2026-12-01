@@ -11,6 +11,7 @@ public class ConvView {
     public Long lastAtSeq;
     public Integer muted;
     public Integer pinned;
+    public Long settingsVersion;
     public Long peerId;
     public String peerName;
     public Long ownerId;

@@ -18,7 +18,11 @@ import org.junit.Test;
 
 import java.io.File;
 import java.nio.file.Files;
+import java.sql.Connection;
+import java.sql.DriverManager;
 import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.Statement;
 import java.util.Collections;
 
 import static org.junit.Assert.*;
@@ -69,6 +73,45 @@ public class MessageServiceTest {
     public void seqIncreases() {
         assertEquals(1L, text(alice, "c1", "a").msg.seq.longValue());
         assertEquals(2L, text(bob, "c2", "b").msg.seq.longValue());
+    }
+
+    @Test
+    public void personalSettingsHavePersistentMonotonicVersion() {
+        assertEquals(0L, chat.convItem(conv, alice).conv.settingsVersion.longValue());
+        chat.updateSetting(alice, conv, true, null);
+        assertEquals(1L, chat.convItem(conv, alice).conv.settingsVersion.longValue());
+        chat.updateSetting(alice, conv, null, true);
+        assertEquals(2L, chat.convItem(conv, alice).conv.settingsVersion.longValue());
+        assertEquals(0L, chat.convItem(conv, bob).conv.settingsVersion.longValue());
+
+        Db reopened = new Db(new File(dir, "t.db").getPath());
+        ChatService restored = new ChatService(reopened, new LocalFileStorage(new File(dir, "files").getPath()));
+        assertEquals(2L, restored.convItem(conv, alice).conv.settingsVersion.longValue());
+        assertEquals(1, restored.convItem(conv, alice).conv.muted.intValue());
+        assertEquals(1, restored.convItem(conv, alice).conv.pinned.intValue());
+    }
+
+    @Test
+    public void existingDatabaseAddsSettingsVersionColumn() throws Exception {
+        File legacy = new File(dir, "legacy.db");
+        try (Connection c = DriverManager.getConnection("jdbc:sqlite:" + legacy.getPath());
+             Statement st = c.createStatement()) {
+            st.execute("CREATE TABLE conv_member (conv_id INTEGER, user_id INTEGER, muted INTEGER, "
+                    + "joined_at INTEGER, PRIMARY KEY (conv_id, user_id))");
+        }
+        new Db(legacy.getPath());
+        try (Connection c = DriverManager.getConnection("jdbc:sqlite:" + legacy.getPath());
+             Statement st = c.createStatement();
+             ResultSet rs = st.executeQuery("PRAGMA table_info(conv_member)")) {
+            boolean found = false;
+            while (rs.next()) {
+                if ("settings_version".equals(rs.getString("name"))) {
+                    found = true;
+                    assertEquals("0", rs.getString("dflt_value"));
+                }
+            }
+            assertTrue(found);
+        }
     }
 
     @Test

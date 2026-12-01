@@ -35,6 +35,7 @@ CREATE TABLE IF NOT EXISTS conv_member (
   last_at_seq   INTEGER NOT NULL DEFAULT 0,
   muted         INTEGER NOT NULL DEFAULT 0,
   pinned        INTEGER NOT NULL DEFAULT 0,
+  settings_version INTEGER NOT NULL DEFAULT 0,
   joined_at     INTEGER NOT NULL,
   PRIMARY KEY (conv_id, user_id)
 );
